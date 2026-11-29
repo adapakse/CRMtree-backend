@@ -7,6 +7,15 @@
       "medium": "Srednje"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Obrazec Google Ads, kampanja {campaign}, {date}",
+    "details": "Oddaja prek obrazca za potencialne stranke Google Ads — {date}. Kampanja: {campaign}, obrazec: {form}.",
+    "followUpTitle": "Stopite v stik z leadom iz Google Ads",
+    "leadNotes": "Lead je bil samodejno ustvarjen iz obrazca Google Ads.",
+    "newSubmissionTitle": "Nova oddaja iz Google Ads — stopite v stik",
+    "unnamedCompany": "Lead Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Zadržanje odstranjeno",
     "taskBody": "Zadržanje se je končalo {until}. Razlog: {reason}",
