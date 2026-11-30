@@ -7,6 +7,15 @@
       "medium": "Mittel"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Google-Ads-Formular, Kampagne {campaign}, {date}",
+    "details": "Einsendung über ein Google-Ads-Lead-Formular — {date}. Kampagne: {campaign}, Formular: {form}.",
+    "followUpTitle": "Google-Ads-Lead kontaktieren",
+    "leadNotes": "Lead automatisch aus einem Google-Ads-Lead-Formular angelegt.",
+    "newSubmissionTitle": "Neue Google-Ads-Einsendung — Kontakt aufnehmen",
+    "unnamedCompany": "Google-Ads-Lead {phone}"
+  },
   "hold": {
     "cancelledComment": "Zurückstellung aufgehoben",
     "taskBody": "Die Zurückstellung endete am {until}. Grund: {reason}",

@@ -72,6 +72,8 @@ const crmConsentsRoutes     = require('./routes/crm-consents');
 const crmSeoRoutes          = require('./routes/crm-seo');
 const crmEmailCampaignsRoutes = require('./routes/crm-email-campaigns');
 const sendgridWebhookRoutes = require('./routes/sendgrid-webhook');
+const crmGoogleAdsRoutes = require('./routes/crm-google-ads');
+const googleAdsWebhookRoutes = require('./routes/google-ads-webhook');
 
 require('./middleware/auth');
 
@@ -151,6 +153,9 @@ app.use(express.json({
   },
 }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// ─── Google Ads lead form webhook — no CRM session, the token in the URL picks the tenant ──
+app.use('/api/webhooks/google-ads', googleAdsWebhookRoutes);
 app.use(compression());
 
 // ─── HTTP logging ─────────────────────────────────────────
@@ -226,6 +231,7 @@ app.use('/api/crm/churn',        crmChurnRoutes);
 app.use('/api/crm/documents',    crmDocumentsRoutes);
 app.use('/api/crm/consents',     crmConsentsRoutes);
 app.use('/api/crm/email-campaigns', crmEmailCampaignsRoutes);
+app.use('/api/crm/google-ads', crmGoogleAdsRoutes);
 app.use('/api/crm/seo',          crmSeoRoutes);
 app.use('/api/crm/prospects-dashboard', crmProspectsDashboardRoutes);
 

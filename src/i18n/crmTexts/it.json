@@ -7,6 +7,15 @@
       "medium": "Medio"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Modulo Google Ads, campagna {campaign}, {date}",
+    "details": "Invio dal modulo per i lead di Google Ads — {date}. Campagna: {campaign}, modulo: {form}.",
+    "followUpTitle": "Contatta il lead di Google Ads",
+    "leadNotes": "Lead creato automaticamente da un modulo per i lead di Google Ads.",
+    "newSubmissionTitle": "Nuovo invio da Google Ads — contatta il cliente",
+    "unnamedCompany": "Lead Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Sospensione rimossa",
     "taskBody": "La sospensione è terminata il {until}. Motivo: {reason}",
