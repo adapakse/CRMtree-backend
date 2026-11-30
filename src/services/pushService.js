@@ -39,10 +39,16 @@ function createFcmTransport(serviceAccountJson) {
   return {
     isConfigured: () => Boolean(auth),
     /** Resolves to 'sent', 'unregistered' (the token is dead) or 'failed'. */
-    async send({ token, title, body, data, badge }) {
+    async send({ token, title, body, data, badge, tag }) {
       // The number on the app icon: iOS shows `aps.badge`, Android launchers
       // that show a number take it from `notification_count`.
       const hasBadge = Number.isInteger(badge);
+      // Android keeps the tag on the notification in the tray, which lets the
+      // app take the notification away once its subject has been read.
+      const androidNotification = {
+        ...(hasBadge ? { notification_count: badge } : {}),
+        ...(title && tag ? { tag } : {}),
+      };
       const { token: accessToken } = await auth.getAccessToken();
       const response = await fetch(`https://fcm.googleapis.com/v1/projects/${credentials.project_id}/messages:send`, {
         method: 'POST',
@@ -51,7 +57,10 @@ function createFcmTransport(serviceAccountJson) {
           message: {
             // Without a title the message only updates the icon badge.
             token, ...(title ? { notification: { title, body } } : {}), data,
-            android: { priority: 'high', ...(hasBadge ? { notification: { notification_count: badge } } : {}) },
+            android: {
+              priority: 'high',
+              ...(Object.keys(androidNotification).length ? { notification: androidNotification } : {}),
+            },
             ...(hasBadge ? { apns: { payload: { aps: { badge } } } } : {}),
           },
         }),
@@ -81,7 +90,7 @@ function createPushService(transport) {
    * is). The tenant's name ends the body, because one phone can hold accounts
    * in several companies.
    */
-  async function sendToUsers({ userIds, kind, params = {}, dateParams = {}, data = {}, badgeByUserId = null }) {
+  async function sendToUsers({ userIds, kind, params = {}, dateParams = {}, data = {}, badgeByUserId = null, tag = null }) {
     const recipients = [...new Set((userIds || []).filter(Boolean))];
     if (!recipients.length || !transport.isConfigured()) return { sent: 0 };
     let sent = 0;
@@ -110,6 +119,7 @@ function createPushService(transport) {
             Object.entries({ kind, tenant_slug: row.tenant_slug, ...data }).map(([key, value]) => [key, String(value)]),
           ),
           ...(badgeByUserId ? { badge: badgeByUserId[row.user_id] ?? 0 } : {}),
+          ...(tag ? { tag } : {}),
         });
         if (result === 'sent') sent++;
         if (result === 'unregistered') await db.query('DELETE FROM mobile_push_tokens WHERE id = $1', [row.id]);
