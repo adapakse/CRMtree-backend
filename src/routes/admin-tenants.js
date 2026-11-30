@@ -32,6 +32,7 @@ const audit    = require('../services/auditService');
 const { encrypt, decrypt } = require('../utils/encrypt');
 const { requireAuth, requireSuperAdmin, signAccessToken } = require('../middleware/auth');
 const { validate, injectAuditContext } = require('../middleware/errorHandler');
+const { registerAiConfigRoutes } = require('./ai-config-routes');
 const { EMAIL_PROVIDER_KEYS } = require('../config/email-providers');
 const { getMissingRequiredFields } = require('../config/emailProviderRequiredFields');
 const { clearTrainingModeCache } = require('../utils/trainingMode');
@@ -752,6 +753,23 @@ router.post('/:id/users',
     }
   }
 );
+
+// ── /:id/ai — dostawcy AI, klucze i modele wybranego tenanta ──────
+// Te same trasy co admin tenanta ma pod /admin/settings/ai (ai-config-routes.js);
+// tu super admin konfiguruje funkcje AI tenantowi, który nie ma własnego admina.
+async function requireAliveTenant(req, res, next) {
+  try {
+    if (!(await findAliveTenant(req.params.id))) {
+      return res.status(404).json({ error: 'Tenant not found' });
+    }
+    next();
+  } catch (err) { next(err); }
+}
+
+registerAiConfigRoutes(router, '/:id/ai', {
+  guards: [param('id').isUUID(), validate, requireAliveTenant],
+  tenantIdOf: req => req.params.id,
+});
 
 // ── POST /:id/impersonate — JWT as tenant's admin ─────────────────
 router.post('/:id/impersonate',
