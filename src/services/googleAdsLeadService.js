@@ -295,17 +295,20 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
 
-function describeSubmission(submission, texts, locale) {
+// "Question?: answer" reads badly — no colon after a question that already ends with one.
+const answerLine = (answer) => (/[?:]$/.test(answer.label) ? `${answer.label} ${answer.value}` : `${answer.label}: ${answer.value}`);
+
+function describeSubmission(submission, texts, locale, timeZone) {
   const lines = [
     texts('details', {
-      date: formatDateTime(locale, submission.submittedAt),
+      date: formatDateTime(locale, submission.submittedAt, timeZone),
       campaign: submission.campaignId || '—',
       form: submission.formId || '—',
     }),
   ];
   const contact = [submission.fullName, submission.jobTitle, submission.email, submission.phone, submission.city].filter(Boolean);
   if (contact.length) lines.push(contact.join(' · '));
-  for (const answer of submission.answers) lines.push(`${answer.label}: ${answer.value}`);
+  for (const answer of submission.answers) lines.push(answerLine(answer));
   if (submission.gclId) lines.push(`GCLID: ${submission.gclId}`);
   return {
     text: lines.join('\n'),
@@ -384,10 +387,12 @@ async function processSubmission(tenantId, cfg, payload) {
     throw error;
   }
 
-  const { rows: [tenant] } = await db.query('SELECT default_locale FROM tenants WHERE id = $1', [tenantId]);
+  const { rows: [tenant] } = await db.query('SELECT default_locale, time_zone FROM tenants WHERE id = $1', [tenantId]);
   const locale = resolveLocale({ tenantDefaultLocale: tenant?.default_locale });
   const texts = (key, params) => translate(locale, `crmTexts.googleAds.${key}`, params);
-  const description = describeSubmission(submission, texts, locale);
+  // Dates in the CRM texts are in the tenant's time zone, like in its e-mails
+  const timeZone = tenant?.time_zone || 'Europe/Warsaw';
+  const description = describeSubmission(submission, texts, locale, timeZone);
 
   const client = await db.getClient();
   let outcome;
@@ -449,7 +454,7 @@ async function processSubmission(tenantId, cfg, payload) {
          ON CONFLICT (tenant_id, email, consent_key)
          DO UPDATE SET value = 'granted', source = 'google_ads_form', note = EXCLUDED.note, updated_by = NULL, updated_at = NOW()`,
         [tenantId, submission.email, cfg.consentKey,
-          texts('consentNote', { campaign: submission.campaignId || '—', date: formatDateTime(locale, submission.submittedAt) }).slice(0, 500)],
+          texts('consentNote', { campaign: submission.campaignId || '—', date: formatDateTime(locale, submission.submittedAt, timeZone) }).slice(0, 500)],
       );
     }
     await client.query('COMMIT');

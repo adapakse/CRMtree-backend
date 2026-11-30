@@ -112,7 +112,7 @@ describe('webhook', () => {
   test('creates a lead named after the business e-mail domain, owned by the configured owner, with a follow-up task and consent', async () => {
     const body = submission({ columns: [
       ['FULL_NAME', 'Jan Kowalski'], ['EMAIL', 'Jan.Kowalski@Firma-Testowa.pl'], ['PHONE_NUMBER', '+48 600 100 200'],
-      ['marketing_consent', 'Tak', 'Zgoda marketingowa'], ['budget', 'ok. 50 tys.', 'Budżet'],
+      ['marketing_consent', 'Tak', 'Zgoda marketingowa'], ['budget', 'ok. 50 tys.', 'Budżet'], ['when', 'Q1 2027', 'Kiedy wdrożenie?'],
     ] });
     const res = await post(body);
     expect(res.status).toBe(200);
@@ -120,6 +120,9 @@ describe('webhook', () => {
     expect(lead).toMatchObject({ company: 'firma-testowa.pl', website: 'https://firma-testowa.pl', contact_name: 'Jan Kowalski',
       assigned_to: owner.id, source: 'GoogleAds_PMax', tags: ['google-ads'] });
     expect(lead.notes).toContain('Budżet: ok. 50 tys.');
+    expect(lead.notes).toContain('Kiedy wdrożenie? Q1 2027');
+    // Submitted 10:15 UTC = 11:15 in the tenant's default time zone (Europe/Warsaw, CET)
+    expect(lead.notes).toContain('11:15');
     const { rows: tasks } = await db.query('SELECT * FROM crm_lead_activities WHERE lead_id=$1', [lead.id]);
     expect(tasks).toHaveLength(1);
     expect(tasks[0]).toMatchObject({ type: 'task', priority: 'asap', assigned_to: owner.id, reminder_type: 'at_due', status: 'new' });
