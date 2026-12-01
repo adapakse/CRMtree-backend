@@ -109,6 +109,18 @@ describe('webhook', () => {
     expect(rows[0].n).toBe(0);
   });
 
+  test('a repeated test submission (same lead_id) refreshes its log entry instead of vanishing', async () => {
+    const leadId = `google-test-data-${Date.now()}`;
+    await post(submission({ isTest: true, leadId, columns: [['FULL_NAME', 'First Test']] }));
+    await db.query('UPDATE google_ads_lead_events SET created_at = NOW() - INTERVAL \'1 hour\' WHERE tenant_id=$1 AND google_lead_id=$2', [tenantId, leadId]);
+    const res = await post(submission({ isTest: true, leadId, columns: [['FULL_NAME', 'Second Test']] }));
+    expect(res.status).toBe(200);
+    const { rows } = await db.query(
+      "SELECT result, contact_name, created_at > NOW() - INTERVAL '1 minute' AS fresh FROM google_ads_lead_events WHERE tenant_id=$1 AND google_lead_id=$2",
+      [tenantId, leadId]);
+    expect(rows).toEqual([{ result: 'test', contact_name: 'Second Test', fresh: true }]);
+  });
+
   test('creates a lead named after the business e-mail domain, owned by the configured owner, with a follow-up task and consent', async () => {
     const body = submission({ columns: [
       ['FULL_NAME', 'Jan Kowalski'], ['EMAIL', 'Jan.Kowalski@Firma-Testowa.pl'], ['PHONE_NUMBER', '+48 600 100 200'],

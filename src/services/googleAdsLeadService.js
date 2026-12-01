@@ -387,6 +387,23 @@ async function processSubmission(tenantId, cfg, payload) {
     throw error;
   }
 
+  if (submission.isTest) {
+    // Google's "Send test data" can repeat the same lead_id: refresh the entry so every test shows in the log
+    await db.query(
+      `INSERT INTO google_ads_lead_events
+         (tenant_id, google_lead_id, result, campaign_id, form_id, gcl_id, contact_name, contact_email, payload)
+       VALUES ($1, $2, 'test', $3, $4, $5, $6, $7, $8::jsonb)
+       ON CONFLICT (tenant_id, google_lead_id) DO UPDATE
+         SET campaign_id = EXCLUDED.campaign_id, form_id = EXCLUDED.form_id, gcl_id = EXCLUDED.gcl_id,
+             contact_name = EXCLUDED.contact_name, contact_email = EXCLUDED.contact_email,
+             payload = EXCLUDED.payload, created_at = NOW()
+         WHERE google_ads_lead_events.result = 'test'`,
+      [tenantId, submission.googleLeadId, submission.campaignId, submission.formId, submission.gclId,
+        submission.fullName, submission.email, JSON.stringify(payload)],
+    );
+    return { result: 'test' };
+  }
+
   const { rows: [tenant] } = await db.query('SELECT default_locale, time_zone FROM tenants WHERE id = $1', [tenantId]);
   const locale = resolveLocale({ tenantDefaultLocale: tenant?.default_locale });
   const texts = (key, params) => translate(locale, `crmTexts.googleAds.${key}`, params);
@@ -410,10 +427,6 @@ async function processSubmission(tenantId, cfg, payload) {
     if (!event) {
       await client.query('ROLLBACK');
       return { result: 'duplicate' };
-    }
-    if (submission.isTest) {
-      await client.query('COMMIT');
-      return { result: 'test' };
     }
 
     const dueAt = new Date(Date.now() + cfg.followUpHours * 3600 * 1000);
