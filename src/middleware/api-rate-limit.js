@@ -30,7 +30,8 @@ function isExemptFromApiRateLimit(req) {
     req.path.startsWith("/auth/") ||
     req.path === "/signing/webhook" ||
     req.path === "/crm/whatsapp/webhook" ||
-    req.path.startsWith("/webhooks/sendgrid/")
+    req.path.startsWith("/webhooks/sendgrid/") ||
+    req.path.startsWith("/webhooks/google-ads/")
   );
 }
 

@@ -7,6 +7,15 @@
       "medium": "Средний"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Форма Google Ads, кампания {campaign}, {date}",
+    "details": "Заявка из лид-формы Google Ads — {date}. Кампания: {campaign}, форма: {form}.",
+    "followUpTitle": "Свяжитесь с лидом из Google Ads",
+    "leadNotes": "Лид создан автоматически из лид-формы Google Ads.",
+    "newSubmissionTitle": "Новая заявка из Google Ads — свяжитесь с клиентом",
+    "unnamedCompany": "Лид Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Пауза снята",
     "taskBody": "Пауза завершилась {until}. Причина: {reason}",

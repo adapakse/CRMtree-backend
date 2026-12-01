@@ -7,6 +7,15 @@
       "medium": "Mediu"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Formular Google Ads, campania {campaign}, {date}",
+    "details": "Trimitere din formularul de clienți potențiali Google Ads — {date}. Campanie: {campaign}, formular: {form}.",
+    "followUpTitle": "Contactează lead-ul din Google Ads",
+    "leadNotes": "Lead creat automat dintr-un formular Google Ads.",
+    "newSubmissionTitle": "Trimitere nouă din Google Ads — ia legătura",
+    "unnamedCompany": "Lead Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Așteptare anulată",
     "taskBody": "Așteptarea s-a încheiat pe {until}. Motiv: {reason}",

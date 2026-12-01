@@ -7,6 +7,15 @@
       "medium": "Srednji"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Obrazac Google Ads, kampanja {campaign}, {date}",
+    "details": "Prijava putem obrasca za potencijalne klijente Google Ads — {date}. Kampanja: {campaign}, obrazac: {form}.",
+    "followUpTitle": "Kontaktirajte lead iz Google Ads",
+    "leadNotes": "Lead je automatski stvoren iz obrasca Google Ads.",
+    "newSubmissionTitle": "Nova prijava iz Google Ads — javite se",
+    "unnamedCompany": "Lead Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Čekanje uklonjeno",
     "taskBody": "Čekanje je završilo {until}. Razlog: {reason}",

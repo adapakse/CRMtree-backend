@@ -7,6 +7,15 @@
       "medium": "Moyen"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Formulaire Google Ads, campagne {campaign}, {date}",
+    "details": "Envoi depuis le formulaire de prospects Google Ads — {date}. Campagne : {campaign}, formulaire : {form}.",
+    "followUpTitle": "Contacter le lead Google Ads",
+    "leadNotes": "Lead créé automatiquement depuis un formulaire de prospects Google Ads.",
+    "newSubmissionTitle": "Nouvel envoi Google Ads — prendre contact",
+    "unnamedCompany": "Lead Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Mise en attente levée",
     "taskBody": "La mise en attente a pris fin le {until}. Motif : {reason}",
