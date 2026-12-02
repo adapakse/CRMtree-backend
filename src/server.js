@@ -17,6 +17,7 @@ const { startBillingRunJob } = require("./jobs/billing-run");
 const { startCrmRemindersJob } = require("./jobs/crm-reminders");
 const { startDailyDigestJob } = require("./jobs/daily-digest");
 const { startSmsPollerJob } = require("./jobs/sms-poller");
+const { logEmailMode } = require("./utils/email");
 const { startCrmHoldExpiryJob } = require("./jobs/crm-hold-expiry");
 const { startExchangeRatesSyncJob } = require("./jobs/exchange-rates-sync");
 const { startKsefSyncJob } = require("./jobs/ksef-sync");
@@ -45,6 +46,7 @@ async function start() {
       env: config.env,
       appUrl: config.appUrl,
     });
+    logEmailMode();
     pubsubPoller.start();
     outlookPoller.start();
     zohoPoller.start();

@@ -39,11 +39,57 @@ function getTransporter() {
   return transporter;
 }
 
+/** ZeptoMail HTTP API: POST /v1.1/email, "Zoho-enczapikey <Send Mail token>". */
+async function sendThroughApi({ from, to, subject, html, text }) {
+  const token = config.email.smtp.password;
+  if (!token) throw new Error("Brak konfiguracji wysyłki maili (EMAIL_SMTP_PASSWORD)");
+  const recipients = String(to).split(",").map((address) => address.trim()).filter(Boolean);
+  const response = await fetch(config.email.apiUrl, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Authorization: `Zoho-enczapikey ${token.replace(/^Zoho-enczapikey\s+/, "")}`,
+    },
+    body: JSON.stringify({
+      from: { address: from.address, name: from.name },
+      to: recipients.map((address) => ({ email_address: { address } })),
+      subject,
+      htmlbody: html,
+      textbody: text,
+    }),
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`ZeptoMail API ${response.status}: ${body.slice(0, 300)}`);
+  }
+}
+
 function stripHtml(html) {
   return html
     .replace(/<[^>]+>/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Says at startup where system e-mails go. Two settings are risky and get a
+ * warning: a sandbox agent in production (nothing is delivered to anyone) and
+ * real sending in a development environment (INT's database is a copy of
+ * production, so real people get test mails — it happened on 2026-10-23).
+ */
+function logEmailMode() {
+  const { isDev } = config;
+  const { sandbox, sendInDev } = config.email;
+  if (sandbox && !isDev) {
+    logger.warn("[email] EMAIL_SANDBOX=true w produkcji — maile systemowe trafiają do sandboxa ZeptoMail i NIE są doręczane");
+  } else if (sandbox) {
+    logger.info("[email] Tryb sandbox ZeptoMail — maile przechodzą przez ZeptoMail, ale nie są doręczane");
+  } else if (isDev && sendInDev) {
+    logger.warn("[email] EMAIL_SEND_IN_DEV=true — środowisko testowe wysyła PRAWDZIWE maile (do testu użyj agenta sandbox i EMAIL_SANDBOX=true)");
+  } else if (isDev) {
+    logger.info("[email] Środowisko testowe — maile tylko w logu (EMAIL_SANDBOX=true wysyła je do sandboxa ZeptoMail)");
+  }
 }
 
 // ─── Główna funkcja wysyłki ───────────────────────────────────────────────────
@@ -54,10 +100,11 @@ async function sendMail({ to, subject, html, text }) {
     return;
   }
 
-  // W trybie dev tylko loguj — nie wysyłaj
-  if (config.isDev && !config.email.sendInDev) {
+  // Development environments only log, unless sending is on or the credentials
+  // are a ZeptoMail sandbox agent (which never delivers — see config.email.sandbox).
+  if (config.isDev && !config.email.sendInDev && !config.email.sandbox) {
     logger.info(
-      `[DEV] Email NIE wysłany (ustaw EMAIL_SEND_IN_DEV=true aby wysyłać w dev)`,
+      `[DEV] Email NIE wysłany (ustaw EMAIL_SANDBOX=true z danymi agenta sandbox ZeptoMail albo EMAIL_SEND_IN_DEV=true)`,
       {
         to,
         subject,
@@ -67,15 +114,17 @@ async function sendMail({ to, subject, html, text }) {
   }
 
   try {
-    await getTransporter().sendMail({
+    const message = {
       from: { name: config.email.fromName, address: config.email.from },
       to,
       subject,
       html,
       text: text || stripHtml(html),
-    });
+    };
+    if (config.email.transport === "api") await sendThroughApi(message);
+    else await getTransporter().sendMail(message);
 
-    logger.info(`Email wysłany`, { to, subject });
+    logger.info(config.email.sandbox ? `[SANDBOX] Email wysłany do sandboxa ZeptoMail (nie trafia do odbiorcy)` : `Email wysłany`, { to, subject });
   } catch (err) {
     // Nie rzucamy — błąd emaila nie powinien blokować operacji biznesowej
     logger.error(`Błąd wysyłki emaila`, { to, subject, error: err.message });
@@ -1179,6 +1228,7 @@ async function sendDailyDigest({ to, locale, recipientName, digest, date, tenant
 }
 
 module.exports = {
+  logEmailMode,
   sendDailyDigest,
   sendProjectTaskEndDateChanged,
   sendProjectDelayed,
