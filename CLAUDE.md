@@ -135,6 +135,19 @@ Outlook, Zoho per user) — to osobny mechanizm.
   wyłączone** (od 2026-10-23): baza INT ma skopiowane prawdziwe konta i 23.10 raporty poszły
   do osób spoza zespołu. Włączaj tylko na czas testu i wyłączaj od razu po nim. Stara zmienna
   `GOOGLE_SEND_IN_DEV` dotyczy już tylko zaproszeń kalendarza (`calendarService.js`).
+- **Sandbox ZeptoMail na środowiskach testowych (decyzja Adama, 2026-12-02):** INT i lokalnie
+  maile z procesów (raport dzienny, zadania churn, przypomnienia, Projekty) idą przez **agenta
+  sandbox** ZeptoMail — `EMAIL_SANDBOX=true` + token SMTP agenta sandbox
+  (https://www.zoho.com/cpaas/help/agent-sandbox.html). ZeptoMail przyjmuje je i loguje (3 dni,
+  do 10 000 dziennie, symulacja odbić), ale **nikomu ich nie doręcza**, więc testujemy pełną
+  drogę wysyłki mimo prawdziwych adresów w bazie INT. Log: `[SANDBOX] Email wysłany do sandboxa`.
+  Agenta sandbox nie da się zamienić na produkcyjny (osobny token, sekret
+  `zeptomail-sandbox-smtp-password`). **Sandbox odrzuca logowanie SMTP (535), a przyjmuje API**
+  (sprawdzone 2026-12-02), dlatego na INT `EMAIL_TRANSPORT=api` — wysyłka przez
+  `POST https://api.zeptomail.eu/v1.1/email` z tym samym tokenem (`EMAIL_SMTP_PASSWORD`). Przy starcie backend loguje
+  tryb wysyłki i ostrzega przy `EMAIL_SANDBOX=true` w produkcji oraz `EMAIL_SEND_IN_DEV=true`
+  bez sandboxa (`logEmailMode()` w `utils/email.js`). SMS-y sandboxa działają tylko w indyjskim
+  centrum danych Zoho — CRMtree z nich nie korzysta.
 - **Linki w mailach prowadzą na adres firmy odbiorcy** (`https://{slug}.crmtree.pl/...`, na
   INT `https://{slug}.int.crmtree.pl/...`), nie na wspólne `app.crmtree.pl`. Ten sam e-mail
   może mieć konta w kilku firmach, a logowanie na wspólnym hoście wybiera jedno z nich —

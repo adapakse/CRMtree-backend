@@ -9,14 +9,14 @@ jest.mock('nodemailer', () => ({ createTransport: mockCreateTransport }));
 
 const SMTP = { host: 'smtp.zeptomail.test', port: 587, user: 'emailapikey', password: 'token' };
 
-function loadEmailWith({ isDev = false, sendInDev = false, smtp = SMTP } = {}) {
+function loadEmailWith({ isDev = false, sendInDev = false, sandbox = false, transport = 'smtp', smtp = SMTP } = {}) {
   jest.resetModules();
   jest.doMock('../config', () => {
     const actual = jest.requireActual('../config');
     return {
       ...actual,
       isDev,
-      email: { from: 'noreply@crmtree.pl', fromName: 'CRMtree', smtp, sendInDev },
+      email: { from: 'noreply@crmtree.pl', fromName: 'CRMtree', smtp, sendInDev, sandbox, transport, apiUrl: 'https://api.zeptomail.test/v1.1/email' },
     };
   });
   return require('../utils/email');
@@ -70,4 +70,55 @@ test('a missing SMTP setting or a failed send never throws', async () => {
   mockSendMail.mockRejectedValueOnce(new Error('550 rejected'));
   const configured = loadEmailWith();
   await expect(configured.sendMail({ to: 'a@example.com', subject: 'Hi', html: '<p>x</p>' })).resolves.toBeUndefined();
+});
+
+test('a ZeptoMail sandbox agent lets a development environment run the real sending path', async () => {
+  const email = loadEmailWith({ isDev: true, sandbox: true });
+  const info = jest.spyOn(require('../utils/logger'), 'info');
+  await email.sendMail({ to: 'a@example.com', subject: 'Hi', html: '<p>x</p>' });
+
+  expect(mockSendMail).toHaveBeenCalledTimes(1);
+  expect(info).toHaveBeenCalledWith(expect.stringContaining('[SANDBOX]'), { to: 'a@example.com', subject: 'Hi' });
+  info.mockRestore();
+});
+
+test('startup says where e-mails go and warns about the risky settings', () => {
+  const cases = [
+    [{ isDev: false, sandbox: true }, 'warn', /NIE są doręczane/],
+    [{ isDev: true, sandbox: true }, 'info', /sandbox ZeptoMail/],
+    [{ isDev: true, sendInDev: true }, 'warn', /PRAWDZIWE/],
+    [{ isDev: true }, 'info', /tylko w logu/],
+  ];
+  for (const [settings, level, message] of cases) {
+    const email = loadEmailWith(settings);
+    const spy = jest.spyOn(require('../utils/logger'), level);
+    email.logEmailMode();
+    expect(spy).toHaveBeenCalledWith(expect.stringMatching(message));
+    spy.mockRestore();
+  }
+});
+
+test('the API transport posts to ZeptoMail with the Send Mail token and never uses SMTP', async () => {
+  const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, text: async () => '' });
+  try {
+    const email = loadEmailWith({ transport: 'api', smtp: { ...SMTP, password: 'Zoho-enczapikey abc123' } });
+    await email.sendMail({ to: 'a@example.com, b@example.com', subject: 'Hi', html: '<p>Hello</p>' });
+
+    expect(mockCreateTransport).not.toHaveBeenCalled();
+    const [url, request] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.zeptomail.test/v1.1/email');
+    expect(request.headers.Authorization).toBe('Zoho-enczapikey abc123');
+    expect(JSON.parse(request.body)).toEqual({
+      from: { address: 'noreply@crmtree.pl', name: 'CRMtree' },
+      to: [{ email_address: { address: 'a@example.com' } }, { email_address: { address: 'b@example.com' } }],
+      subject: 'Hi',
+      htmlbody: '<p>Hello</p>',
+      textbody: 'Hello',
+    });
+
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401, text: async () => 'Invalid API Token' });
+    await expect(email.sendMail({ to: 'a@example.com', subject: 'Hi', html: '<p>x</p>' })).resolves.toBeUndefined();
+  } finally {
+    fetchMock.mockRestore();
+  }
 });
