@@ -705,22 +705,6 @@ async function bumpRevisionAndMaybePublish(client, tenantId, createdBy = null) {
   return { configRevision: cfgRow.config_revision, published: true, version };
 }
 
-// Sygnał liczy się jako "miał historię" gdy jego id występuje w KTÓRYMKOLWIEK
-// opublikowanym snapshocie tego tenanta — czyli mógł realnie zostać użyty do
-// enrichmentu (patrz deleteSignal). jsonb_array_elements zamiast @> na całej
-// tablicy: @> na array-of-objects wymaga dopasowania całego obiektu-elementu,
-// nie samego pola "id" — niejednoznaczne, więc jawny EXISTS jest bezpieczniejszy.
-async function wasSignalEverPublished(client, tenantId, signalId) {
-  const { rows } = await client.query(
-    `SELECT 1
-       FROM tenant_icp_config_versions v, jsonb_array_elements(v.snapshot) elem
-      WHERE v.tenant_id = $1 AND elem->>'id' = $2
-      LIMIT 1`,
-    [tenantId, signalId],
-  );
-  return rows.length > 0;
-}
-
 // ── Odczyt ───────────────────────────────────────────────────────
 
 // LIVE — roboczy stan edytowany w panelu admina. Może być CHWILOWO invalid
@@ -1020,30 +1004,14 @@ async function reorderSignals(tenantId, orderedSignalIds, { expectedRevision, ac
   });
 }
 
-// Soft delete (active=false, wiersz zostaje) gdy sygnał wystąpił w
-// KTÓRYMKOLWIEK opublikowanym snapshocie tego tenanta — mógł więc realnie
-// zostać użyty do enrichmentu, a historyczne wyniki muszą zostać wyjaśnialne.
-// Hard delete tylko dla sygnału, który nigdy nie został opublikowany (dodany
-// i usunięty, zanim LIVE osiągnął poprawną sumę — nic go nie wyjaśnia).
+// Zawsze usuwa wiersz, także sygnału, który był już opublikowany: stare wyniki
+// wyjaśniają zamrożone snapshoty w tenant_icp_config_versions i breakdown zapisany
+// przy prospekcie, nie ta tabela.
 async function deleteSignal(tenantId, signalId, { expectedRevision, actorUserId = null } = {}) {
   return withTenantLock(tenantId, async (client) => {
     await assertExpectedRevision(client, tenantId, expectedRevision);
     const placeholderMap = await ensureLiveSignalsMaterialized(client, tenantId, actorUserId);
     const resolvedSignalId = placeholderMap.get(signalId) ?? signalId;
-
-    const everPublished = await wasSignalEverPublished(client, tenantId, resolvedSignalId);
-
-    if (everPublished) {
-      const { rows: [signal] } = await client.query(
-        `UPDATE tenant_icp_signals SET active = false, updated_at = now()
-          WHERE tenant_id = $1 AND id = $2
-          RETURNING *`,
-        [tenantId, resolvedSignalId],
-      );
-      if (!signal) throw notFound(`Sygnał ${signalId} nie istnieje dla tenanta ${tenantId}`);
-      const result = await bumpRevisionAndMaybePublish(client, tenantId, actorUserId);
-      return { signal, softDeleted: true, ...result };
-    }
 
     // Czyści referencje u innych sygnałów tego tenanta zanim usunie wiersz —
     // requires_any_of nie ma FK na elementy tablicy (patrz komentarz w migracji).
@@ -1065,7 +1033,7 @@ async function deleteSignal(tenantId, signalId, { expectedRevision, actorUserId 
     if (rowCount === 0) throw notFound(`Sygnał ${signalId} nie istnieje dla tenanta ${tenantId}`);
 
     const result = await bumpRevisionAndMaybePublish(client, tenantId, actorUserId);
-    return { softDeleted: false, ...result };
+    return result;
   });
 }
 

@@ -114,7 +114,7 @@ describe('CRUD sygnałów — pełny cykl życia (LIVE vs PUBLISHED)', () => {
     expect(res.body.current_version).toBeNull(); // nic jeszcze nie opublikowano
   });
 
-  test('DELETE 9 zmaterializowanych defaultów (nigdy niepublikowanych → hard delete) sprowadza sumę do 100 i automatycznie publikuje v1', async () => {
+  test('DELETE 9 zmaterializowanych defaultów sprowadza sumę do 100 i automatycznie publikuje v1', async () => {
     const cfg = await auth(request(app).get(`${API}/${tenantId}/icp-config`));
     const defaultIds = cfg.body.signals.filter((s) => s.id !== signalId).map((s) => s.id);
     expect(defaultIds).toHaveLength(9);
@@ -123,7 +123,6 @@ describe('CRUD sygnałów — pełny cykl życia (LIVE vs PUBLISHED)', () => {
     for (const id of defaultIds) {
       lastRes = await auth(request(app).delete(`${API}/${tenantId}/icp-signals/${id}`));
       expect(lastRes.status).toBe(200);
-      expect(lastRes.body.soft_deleted).toBe(false); // defaulty nigdy nie były opublikowane
     }
     expect(lastRes.body.published).toBe(true);
     expect(lastRes.body.version).toBe(1);
@@ -217,19 +216,15 @@ describe('CRUD sygnałów — pełny cykl życia (LIVE vs PUBLISHED)', () => {
     await db.query(`DELETE FROM app_settings WHERE tenant_id = $1 AND key = 'prospect_lead_min_score'`, [tenantId]);
   });
 
-  test('DELETE sygnału, który BYŁ opublikowany → soft delete (active=false), zostaje na liście', async () => {
+  test('DELETE sygnału, który BYŁ opublikowany → znika z listy', async () => {
     const res = await auth(request(app).delete(`${API}/${tenantId}/icp-signals/${signalId}`));
     expect(res.status).toBe(200);
-    expect(res.body.soft_deleted).toBe(true);
 
     const cfg = await auth(request(app).get(`${API}/${tenantId}/icp-config`));
-    expect(cfg.body.is_default).toBe(false); // wiersz nadal istnieje w tenant_icp_signals
-    const stillThere = cfg.body.signals.find((s) => s.id === signalId);
-    expect(stillThere).toBeDefined();
-    expect(stillThere.active).toBe(false);
+    expect(cfg.body.signals.find((s) => s.id === signalId)).toBeUndefined();
   });
 
-  test('DELETE nigdy niepublikowanego sygnału → hard delete, znika z listy', async () => {
+  test('DELETE nigdy niepublikowanego sygnału → znika z listy', async () => {
     const created = await auth(request(app).post(`${API}/${tenantId}/icp-signals`)).send({
       label: 'Efemeryczny', ai_definition: 'x', points: 5,
     });
@@ -237,7 +232,6 @@ describe('CRUD sygnałów — pełny cykl życia (LIVE vs PUBLISHED)', () => {
 
     const res = await auth(request(app).delete(`${API}/${tenantId}/icp-signals/${created.body.signal.id}`));
     expect(res.status).toBe(200);
-    expect(res.body.soft_deleted).toBe(false);
 
     const cfg = await auth(request(app).get(`${API}/${tenantId}/icp-config`));
     expect(cfg.body.signals.find((s) => s.id === created.body.signal.id)).toBeUndefined();

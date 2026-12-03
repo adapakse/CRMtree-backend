@@ -5,8 +5,8 @@
 // używana przez enrichment). Testuje: fallback do DEFAULT_SIGNALS, CRUD
 // sygnałów, auto-publikację TYLKO dla poprawnego configu (signals_sum ==
 // ICP_REQUIRED_SIGNALS_MAX_SCORE), config_revision jako niezależny licznik
-// optimistic-concurrency dla edycji roboczej, soft/hard delete wg historii
-// publikacji, seedDefaultConfigForTenant. NIE testuje promptu/AI — to
+// optimistic-concurrency dla edycji roboczej, usuwanie sygnałów,
+// seedDefaultConfigForTenant. NIE testuje promptu/AI — to
 // prospectEnrichmentService.js.
 //
 // Multi-tenant: wszystko pod jednym dedykowanym test tenantem, tabele ICP
@@ -188,10 +188,9 @@ describe('materializacja DEFAULT_SIGNALS przy pierwszej mutacji fallbackowego te
     expect(untouched.points).toBe(25); // reszta materializowana bez zmian
   });
 
-  test('deleteSignal na placeholder-id materializuje i poprawnie usuwa (hard delete — materializacja sama w sobie NIE publikuje, ta konkretna mutacja jeszcze nic nie zdążyła opublikować)', async () => {
+  test('deleteSignal na placeholder-id materializuje i poprawnie usuwa', async () => {
     const siecPartnerowPlaceholder = svc.DEFAULT_SIGNALS.find((s) => s.key === 'siec_partnerow');
     const result = await svc.deleteSignal(tenantId, siecPartnerowPlaceholder.id);
-    expect(result.softDeleted).toBe(false);
     expect(result.published).toBe(false); // 6 pozostałych aktywnych sygnałów sumuje się do 95, nie 100
 
     const cfg = await svc.getActiveConfig(tenantId);
@@ -299,39 +298,34 @@ describe('reorderSignals', () => {
   });
 });
 
-describe('deleteSignal — soft delete dla opublikowanej historii, hard delete dla nigdy nieopublikowanego', () => {
-  test('sygnał NIGDY nieopublikowany: hard delete, wiersz znika', async () => {
+describe('deleteSignal — wiersz znika zawsze, opublikowana historia zostaje', () => {
+  test('sygnał NIGDY nieopublikowany: wiersz znika', async () => {
     const created = await svc.addSignal(tenantId, { label: 'Nigdy opublikowany', aiDefinition: 'x', points: 5 });
     expect(created.published).toBe(false);
 
-    const result = await svc.deleteSignal(tenantId, created.signal.id);
-    expect(result.softDeleted).toBe(false);
+    await svc.deleteSignal(tenantId, created.signal.id);
 
     const cfg = await svc.getActiveConfig(tenantId);
     expect(cfg.signals.find((s) => s.id === created.signal.id)).toBeUndefined();
   });
 
-  test('sygnał, który BYŁ w opublikowanym snapshocie: soft delete (active=false), wiersz zostaje', async () => {
+  test('sygnał, który BYŁ w opublikowanym snapshocie: wiersz znika, snapshot zostaje', async () => {
     const created = await svc.addSignal(tenantId, {
       label: 'Bazowy', aiDefinition: 'x', points: ICP_REQUIRED_SIGNALS_MAX_SCORE,
     });
     expect(created.published).toBe(true); // ma historię publikacji
 
-    const result = await svc.deleteSignal(tenantId, created.signal.id);
-    expect(result.softDeleted).toBe(true);
+    await svc.deleteSignal(tenantId, created.signal.id);
 
     const cfg = await svc.getActiveConfig(tenantId);
-    const stillThere = cfg.signals.find((s) => s.id === created.signal.id);
-    expect(stillThere).toBeDefined();
-    expect(stillThere.active).toBe(false);
+    expect(cfg.signals.find((s) => s.id === created.signal.id)).toBeUndefined();
 
-    // Historyczny snapshot (v1) nadal pokazuje go jako pełnoprawny wpis —
-    // soft delete nie rusza już opublikowanej historii.
+    // Historyczny snapshot (v1) nadal pokazuje go jako pełnoprawny wpis.
     const published = await svc.getConfigVersionById(tenantId, created.version.id);
     expect(published.snapshot[0].active).toBe(true);
   });
 
-  test('usuwa sygnał (hard) i czyści referencje requires_any_of u innych', async () => {
+  test('usuwa sygnał i czyści referencje requires_any_of u innych', async () => {
     const base = await svc.addSignal(tenantId, { label: 'Bazowy2', aiDefinition: 'x', points: 10 });
     const dependent = await svc.addSignal(tenantId, {
       label: 'Zależny', aiDefinition: 'x', points: 5, requiresAnyOf: [base.signal.id],
