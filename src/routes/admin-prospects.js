@@ -1448,7 +1448,10 @@ router.get('/:id/prompt',
         : null;
 
       const icpConfig = await tenantIcpConfigService.getActiveConfig(req.user.tenant_id);
-      const promptText = enrichSvc.buildPromptText(p, krsData, websiteStats, icpConfig.activeSignals);
+      const clientProfile = await enrichSvc.loadIcpClientProfile(req.user.tenant_id);
+      const promptText = enrichSvc.buildPromptText(
+        p, krsData, websiteStats, icpConfig.activeSignals, null, '', null, '', clientProfile,
+      );
       res.json({ prompt: promptText });
     } catch (err) { next(err); }
   }
