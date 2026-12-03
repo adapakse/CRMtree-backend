@@ -215,7 +215,7 @@ describe('end date changed', () => {
     expect(mailsTo(pm)[0].html).toContain(`${englishDate(day(3))} → none`);
 
     sendMailSpy.mockClear();
-    await patchTask(worker, task, { description: 'Postęp', status_id: statusByName['W toku'] });
+    await patchTask(worker, task, { description: 'Postęp', status_id: statusByName['In progress'] });
     await patchTask(worker, task, { end_date: null });
     expect(mails()).toHaveLength(0);
   });
@@ -259,13 +259,13 @@ describe('project became delayed', () => {
   });
 
   test('is sent when reopening a task or a new task brings the delay', async () => {
-    const finished = await createTask({ end_date: day(15), status_id: statusByName['Zakończone'] });
+    const finished = await createTask({ end_date: day(15), status_id: statusByName.Done });
     expect(delayedRecipients()).toEqual([]);
 
-    await patchTask(pm, finished, { status_id: statusByName['W toku'] });
+    await patchTask(pm, finished, { status_id: statusByName['In progress'] });
     expect(delayedRecipients()).toEqual(emailsOf(pm, polishPm));
 
-    await patchTask(pm, finished, { status_id: statusByName['Zakończone'] });
+    await patchTask(pm, finished, { status_id: statusByName.Done });
     sendMailSpy.mockClear();
     await createTask({ end_date: day(11) });
     expect(delayedRecipients()).toEqual(emailsOf(pm, polishPm));
@@ -309,7 +309,7 @@ describe('daily overdue summary', () => {
     newlyOverdue = await createTask({ name: 'Świeże zadanie', end_date: day(-1), assignee_ids: [worker.id] });
     pmOwn        = await createTask({ name: 'Zadanie PM-a', end_date: day(-2), assignee_ids: [pm.id] });
     await createTask({ name: 'Na czas', end_date: day(3), assignee_ids: [worker.id] });
-    await createTask({ name: 'Skończone po czasie', end_date: day(-4), assignee_ids: [worker.id], status_id: statusByName['Zakończone'] });
+    await createTask({ name: 'Skończone po czasie', end_date: day(-4), assignee_ids: [worker.id], status_id: statusByName.Done });
     sendMailSpy.mockClear();
   });
 

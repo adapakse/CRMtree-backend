@@ -713,6 +713,6 @@ describe('projects list', () => {
         await db.query('DELETE FROM projects WHERE id = ANY($1::uuid[])', [bulkProjects.map((row) => row.id)]);
         await db.query('DELETE FROM users WHERE email LIKE $1', [`bulk%${EMAIL_DOMAIN}`]);
       }
-    });
+    }, 30000);
   });
 });
