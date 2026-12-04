@@ -457,24 +457,29 @@ async function getMessage(userId, messageId) {
 async function getNewMessages(userId, startHistoryId) {
   const oauth2 = await getAuthForUser(userId);
   const gmail  = google.gmail({ version: "v1", auth: oauth2 });
+  const messageIds = new Set();
+  let latestHistoryId = String(startHistoryId);
+  let pageToken;
   try {
-    const res = await gmail.users.history.list({
-      userId:         "me",
-      startHistoryId: String(startHistoryId),
-      historyTypes:   ["messageAdded"],
-      labelId:        "INBOX",
-    });
-    const history    = res.data.history || [];
-    const messageIds = new Set();
-    for (const h of history) {
-      for (const ma of h.messagesAdded || []) {
-        messageIds.add(ma.message.id);
+    // Wszystkie strony (nextPageToken) — wcześniej czytana była tylko pierwsza,
+    // a checkpoint i tak skakał na koniec, więc reszta maili przepadała.
+    // Bez historyTypes: Gmail potrafi zwrócić rekord historii z samym polem
+    // `messages`, bez `messagesAdded`.
+    do {
+      const res = await gmail.users.history.list({
+        userId:         "me",
+        startHistoryId: String(startHistoryId),
+        labelId:        "INBOX",
+        maxResults:     500,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      for (const h of res.data.history || []) {
+        for (const ma of h.messagesAdded || []) messageIds.add(ma.message.id);
+        for (const m  of h.messages       || []) messageIds.add(m.id);
       }
-    }
-    return {
-      messageIds: [...messageIds],
-      historyId:  res.data.historyId || startHistoryId,
-    };
+      if (res.data.historyId) latestHistoryId = String(res.data.historyId);
+      pageToken = res.data.nextPageToken;
+    } while (pageToken);
   } catch (e) {
     // 404 = historyId zbyt stary (historia wyczyszczona przez Google, max ~7 dni)
     if (e.code === 404 || e.status === 404) {
@@ -483,6 +488,7 @@ async function getNewMessages(userId, startHistoryId) {
     }
     throw e;
   }
+  return { messageIds: [...messageIds], historyId: latestHistoryId };
 }
 
 // ── Odnów watch dla wszystkich połączonych userów ─────────────────────────────
@@ -529,9 +535,12 @@ async function registerWatch(userId) {
       labelIds:  ["INBOX"],
     },
   });
-  // Zapisz historyId
+  // historyId zapisujemy TYLKO przy pierwszym podłączeniu skrzynki. Ta funkcja
+  // leci przy każdym starcie serwera i co 6 dni — nadpisanie zapisanego punktu
+  // bieżącym stanem skrzynki pomijało wszystkie maile jeszcze nieprzetworzone
+  // (np. te, które przyszły w trakcie wdrożenia albo gdy serwer nie działał).
   await pool.query(
-    "UPDATE user_gmail_tokens SET history_id = $1, updated_at = NOW() WHERE user_id = $2",
+    "UPDATE user_gmail_tokens SET history_id = $1, updated_at = NOW() WHERE user_id = $2 AND history_id IS NULL",
     [String(res.data.historyId), userId],
   );
   return res.data;
