@@ -16,7 +16,7 @@ const { OAuthError } = require('../services/oauth/oauthError');
 const { registerDynamicClient, findClient, authenticateClient } = require('../services/oauth/oauthClientService');
 const { publicBaseUrl } = require('../services/oauth/oauthMetadata');
 const oauth = require('../services/oauth/oauthService');
-const { getMcpConfig } = require('../services/mcp/mcpConfigService');
+const { getMcpAccess, readableModules, writableModules } = require('../services/mcp/mcpConfigService');
 
 const CONSENT_PAGE_PATH = '/oauth/consent';
 const HOUR_MS = 3600 * 1000;
@@ -63,11 +63,13 @@ router.get('/consent', requireAuth, [query('request').isString().notEmpty()], va
     const client = await findClient(request.client_id);
     if (!client) throw new OAuthError('invalid_client', 'unknown client_id');
     const { rows: [tenant] } = await db.query('SELECT name FROM tenants WHERE id = $1', [req.user.tenant_id]);
+    const access = await getMcpAccess(req.user.tenant_id);
     res.json({
       client_name: client.client_name,
       redirect_host: new URL(request.redirect_uri).host,
       scopes: (await oauth.scopeAllowedByTenant(request.scope, req.user.tenant_id)).split(' '),
-      modules: (await getMcpConfig(req.user.tenant_id)).modules,
+      modules: readableModules(access),
+      writable_modules: writableModules(access),
       user: { display_name: req.user.display_name, email: req.user.email },
       tenant_name: tenant?.name ?? null,
       unavailable_reason: await unavailableReason(req.user),

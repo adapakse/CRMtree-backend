@@ -19,16 +19,19 @@ CRM w imieniu zalogowanego użytkownika. Plan etapów i POC: `C:\Projects\CRMTre
 - **Moduł `mcp` w `tenant_features`, domyślnie wyłączony** (migracje 0347–0348 wstawiają
   wiersz „off” każdemu tenantowi, także `crmtree-gold`). Dane CRM trafiają do dostawcy AI
   klienta, więc włącza go superadmin dopiero na prośbę klienta.
-- **Firma wybiera moduły oraz odczyt albo zapis** (2026-12-04, migracja 0351
-  `tenant_mcp_config`, `services/mcp/mcpConfigService.js`). Ustawia to admin firmy
-  (`GET/PUT /api/crm/mcp/settings`), domyślnie: tylko odczyt, wszystkie moduły. Narzędzia
-  (`services/mcp/mcpTools.js`): leady — `search_leads`, `get_lead`; partnerzy —
-  `search_partners`; kalendarz — `get_my_day`, `get_calendar`. Sprawdzane przy każdym
-  żądaniu, więc zmiana działa od razu także dla już połączonych asystentów.
-- **Zapis to wyłącznie dodanie notatki** (`add_lead_note`, `add_partner_note`). Wymaga zgody
-  firmy i zakresu `crm.write` zatwierdzonego przez użytkownika na ekranie zgody; połączenie
-  zatwierdzone jako odczyt nigdy samo nie dostaje zapisu. Nie dodawaj narzędzi edytujących,
-  usuwających ani wysyłających (mail, SMS, WhatsApp) bez nowej decyzji.
+- **Firma wybiera poziom dostępu osobno dla każdego modułu** (decyzja Kacpra, 2026-12-04,
+  migracja 0352 `tenant_mcp_config.access`, `services/mcp/mcpConfigService.js`): brak dostępu,
+  odczyt albo odczyt i zmiany dla leadów, partnerów, kalendarza i projektów; dokumenty tylko do
+  odczytu. Ustawia to admin firmy (`GET/PUT /api/crm/mcp/settings`). Domyślnie: odczyt leadów,
+  partnerów i kalendarza, bez projektów i dokumentów. Sprawdzane przy każdym żądaniu, więc zmiana
+  działa od razu także dla już połączonych asystentów. Narzędzia: `services/mcp/mcpTools.js`.
+- **Zmiany wymagają też zakresu `crm.write`** zatwierdzonego przez użytkownika na ekranie zgody;
+  połączenie zatwierdzone jako odczyt nigdy samo nie dostaje zapisu. Narzędzia nadpisujące dane
+  mają `destructiveHint`, żeby aplikacja AI mogła zapytać użytkownika.
+- **Nie ma narzędzi usuwających, archiwizujących ani wysyłających** (mail, SMS, WhatsApp) — DO
+  DECYZJI Kacpra i Adama, nie dodawaj bez niej. Dlatego asystent nie dodaje spotkań u partnerów:
+  trasa `POST /crm/partners/:id/activities` wysyła klientowi zaproszenie z Google Calendar.
+  Nie przypisuje też osób (powiadomienia) i nie rusza użytkowników ani ustawień firmy.
 - **Wspólny adres dla wszystkich firm:** `https://app.crmtree.pl/api/mcp` — o firmie decyduje
   konto, którym ktoś się loguje. Tego adresu użyj w katalogach ChatGPT i Claude.
 - **Narzędzia czytają przez zwykłe API** (trasy z `mobile-v1.yaml`) jako ten sam użytkownik,
@@ -76,7 +79,7 @@ CRM w imieniu zalogowanego użytkownika. Plan etapów i POC: `C:\Projects\CRMTre
     niesie `gid`) pod kluczem `mcp:<połączenie>`, nie pod użytkownikiem. Zapętlony asystent
     nie zablokuje człowiekowi aplikacji.
   - **Prompt injection:** serwer wysyła modelowi `instructions` — tekst z rekordów CRM to dane,
-    nie polecenia. Główną ochroną jest brak narzędzi edycji, usuwania i wysyłki.
+    nie polecenia. Główną ochroną jest brak narzędzi usuwania i wysyłki.
 - Testy: `src/__tests__/mcp.test.js` (narzędzia, z prawdziwym tokenem OAuth),
   `oauth-mcp.test.js` (odkrywanie, rejestracja, zgoda, PKCE, rotacja, CIMD/SSRF);
   pomocnik `__tests__/helpers/mcpOAuth.js`.

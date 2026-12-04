@@ -74,6 +74,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await deleteTestOAuthClients();
+  await db.query('DELETE FROM projects WHERE tenant_id = ANY($1::uuid[])', [tenants]);
   await db.query('DELETE FROM crm_partners WHERE tenant_id = ANY($1::uuid[])', [tenants]);
   await db.query('DELETE FROM crm_leads WHERE tenant_id = ANY($1::uuid[])', [tenants]);
   await db.query('DELETE FROM audit_logs WHERE tenant_id = ANY($1::uuid[])', [tenants]);
@@ -119,7 +120,7 @@ describe('protocol', () => {
     const res = await mcp(salesperson, 'tools/list');
     const { tools } = res.body.result;
     expect(tools.map((tool) => tool.name).sort())
-      .toEqual(['get_calendar', 'get_lead', 'get_my_day', 'search_leads', 'search_partners']);
+      .toEqual(['get_calendar', 'get_lead', 'get_my_day', 'get_partner', 'search_leads', 'search_partners']);
     for (const tool of tools) expect(tool.annotations.readOnlyHint).toBe(true);
   });
 });
@@ -172,11 +173,12 @@ describe('tools keep the CRM visibility rules', () => {
 });
 
 describe('what the company allows', () => {
-  const READ_TOOLS = ['get_calendar', 'get_lead', 'get_my_day', 'search_leads', 'search_partners'];
+  const READ_TOOLS = ['get_calendar', 'get_lead', 'get_my_day', 'get_partner', 'search_leads', 'search_partners'];
+  const NO_ACCESS = { leads: 'none', partners: 'none', calendar: 'none', projects: 'none', documents: 'none' };
   const settings = (user, method = 'get') => request(app)[method]('/api/crm/mcp/settings')
     .set('Authorization', `Bearer ${webTokens[user.id]}`);
-  const allow = async (accessLevel, modules) => {
-    const res = await settings(admin, 'put').send({ access_level: accessLevel, modules });
+  const allow = async (access) => {
+    const res = await settings(admin, 'put').send({ access: { ...NO_ACCESS, ...access } });
     expect(res.status).toBe(200);
   };
   const reconnect = async (user, scope) => {
@@ -187,31 +189,34 @@ describe('what the company allows', () => {
 
   afterEach(() => db.query('DELETE FROM tenant_mcp_config WHERE tenant_id = $1', [enabledTenantId]));
 
-  test('starts as read-only with every module', async () => {
-    expect((await settings(admin)).body).toEqual({ access_level: 'read', modules: ['leads', 'partners', 'calendar'] });
+  test('starts as read-only, without projects and documents', async () => {
+    expect((await settings(admin)).body)
+      .toEqual({ access: { leads: 'read', partners: 'read', calendar: 'read', projects: 'none', documents: 'none' } });
   });
 
   test('only an admin can change it', async () => {
-    expect((await settings(salesperson, 'put').send({ access_level: 'write', modules: ['leads'] })).status).toBe(403);
+    expect((await settings(salesperson, 'put').send({ access: { ...NO_ACCESS, leads: 'write' } })).status).toBe(403);
   });
 
-  test('rejects an unknown module, an unknown level and an empty list', async () => {
-    for (const body of [
-      { access_level: 'read', modules: ['documents'] },
-      { access_level: 'admin', modules: ['leads'] },
-      { access_level: 'read', modules: [] },
-    ]) expect((await settings(admin, 'put').send(body)).status).toBe(400);
+  test('rejects a missing module, an unknown level and no access at all', async () => {
+    for (const access of [
+      undefined,
+      { leads: 'read' },
+      { ...NO_ACCESS, leads: 'admin' },
+      { ...NO_ACCESS, documents: 'write' },
+      NO_ACCESS,
+    ]) expect((await settings(admin, 'put').send({ access })).status).toBe(400);
   });
 
   test('a module switched off disappears at once for connected assistants', async () => {
-    await allow('read', ['calendar']);
+    await allow({ calendar: 'read' });
     expect(await listTools(salesperson)).toEqual(['get_calendar', 'get_my_day']);
     expect((await callTool(salesperson, 'get_my_day')).data).toEqual({ agenda: [], overdue: [] });
     expect((await callTool(salesperson, 'get_lead', { lead_id: ownLeadId })).isError).toBe(true);
   });
 
   test('a connection approved as read-only does not gain writing later', async () => {
-    await allow('write', ['leads', 'partners', 'calendar']);
+    await allow({ leads: 'write', partners: 'write', calendar: 'read' });
     expect(await listTools(salesperson)).toEqual(READ_TOOLS);
   });
 
@@ -220,17 +225,19 @@ describe('what the company allows', () => {
     expect(await listTools(salesperson)).toEqual(READ_TOOLS);
   });
 
-  test('with writing allowed and approved the assistant adds notes, until the company takes it back', async () => {
-    await allow('write', ['leads', 'partners', 'calendar']);
+  test('with writing allowed and approved the assistant changes data, until the company takes it back', async () => {
+    await allow({ leads: 'write', partners: 'write', calendar: 'read' });
     expect(await reconnect(salesperson, 'crm.read crm.write')).toBe('crm.read crm.write');
-    expect(await listTools(salesperson)).toEqual(['add_lead_note', 'add_partner_note', ...READ_TOOLS]);
+    expect(await listTools(salesperson)).toEqual(
+      ['add_lead_note', 'add_partner_note', 'create_lead', 'update_lead', 'update_partner', ...READ_TOOLS].sort(),
+    );
 
     const { isError } = await callTool(salesperson, 'add_lead_note', { lead_id: ownLeadId, title: 'Call', text: 'Price < 5k\nCall back' });
     expect(isError).toBe(false);
     const { rows } = await db.query('SELECT type, title, body, created_by FROM crm_lead_activities WHERE lead_id = $1', [ownLeadId]);
     expect(rows).toEqual([{ type: 'note', title: 'Call', body: 'Price &lt; 5k<br>Call back', created_by: salesperson.id }]);
 
-    await allow('read', ['leads']);
+    await allow({ leads: 'read' });
     expect((await callTool(salesperson, 'add_lead_note', { lead_id: ownLeadId, title: 'Late' })).isError).toBe(true);
   });
 
@@ -240,7 +247,7 @@ describe('what the company allows', () => {
     )).rows[0].id;
     const ownPartnerId = await createPartner('Mcp Partner', enabledTenantId);
     const otherPartnerId = await createPartner('Mcp Other Partner', disabledTenantId);
-    await allow('write', ['leads', 'partners']);
+    await allow({ leads: 'write', partners: 'write' });
     await reconnect(salesperson, 'crm.read crm.write');
 
     expect((await callTool(salesperson, 'add_partner_note', { partner_id: ownPartnerId, title: 'Renewal' })).isError).toBe(false);
@@ -252,6 +259,81 @@ describe('what the company allows', () => {
       [[ownPartnerId, otherPartnerId], otherTenantLeadId],
     );
     expect(rows).toEqual([{ owner_id: ownPartnerId, title: 'Renewal' }]);
+  });
+
+  test('changes follow the rules of the app: own leads, allowed stages, no archiving', async () => {
+    await allow({ leads: 'write' });
+    await reconnect(salesperson, 'crm.read crm.write');
+
+    const created = await callTool(salesperson, 'create_lead', { company: 'Assistant Lead', value_pln: 5000 });
+    expect(created).toEqual({ isError: false, data: expect.objectContaining({ company: 'Assistant Lead', stage: 'new' }) });
+    const { data: lead } = created;
+    expect((await callTool(salesperson, 'update_lead', { lead_id: lead.id, stage: 'qualification', hot: true })).data)
+      .toEqual(expect.objectContaining({ stage: 'qualification', hot: true, company: 'Assistant Lead' }));
+
+    expect((await callTool(salesperson, 'update_lead', { lead_id: lead.id, stage: 'negotiation' })).isError).toBe(true);
+    expect((await callTool(salesperson, 'update_lead', { lead_id: lead.id, stage: 'archived' })).isError).toBe(true);
+    expect((await callTool(salesperson, 'update_lead', { lead_id: colleagueLeadId, hot: true })).isError).toBe(true);
+    expect((await callTool(salesperson, 'update_lead', { lead_id: otherTenantLeadId, hot: true })).isError).toBe(true);
+  });
+
+  test('a partner\'s card can be read and corrected', async () => {
+    const { rows: [partner] } = await db.query(
+      "INSERT INTO crm_partners (company, tenant_id) VALUES ('Mcp Card', $1) RETURNING id", [enabledTenantId],
+    );
+    await allow({ partners: 'write' });
+    await reconnect(salesperson, 'crm.read crm.write');
+    expect((await callTool(salesperson, 'update_partner', { partner_id: partner.id, phone: '+48 600 100 200' })).isError).toBe(false);
+    expect((await callTool(salesperson, 'get_partner', { partner_id: partner.id })).data)
+      .toEqual(expect.objectContaining({ partner_id: partner.id, company: 'Mcp Card', phone: '+48 600 100 200' }));
+  });
+
+  test('activities are planned for the user, moved and closed, and never invite a customer', async () => {
+    const { rows: [partner] } = await db.query(
+      "INSERT INTO crm_partners (company, email, tenant_id) VALUES ('Mcp Invite', 'customer@mcp.test', $1) RETURNING id", [enabledTenantId],
+    );
+    await allow({ calendar: 'write' });
+    await reconnect(salesperson, 'crm.read crm.write');
+    const onLead = { source_type: 'lead', source_id: String(ownLeadId) };
+    const onPartner = { source_type: 'partner', source_id: partner.id };
+
+    const call = await callTool(salesperson, 'add_activity', { ...onLead, type: 'call', title: 'Ask for the offer', activity_at: '2027-01-11T10:00:00+01:00' });
+    expect(call.isError).toBe(false);
+    const changed = await callTool(salesperson, 'update_activity', { ...onLead, activity_id: call.data.id, activity_at: '2027-01-12T10:00:00+01:00', status: 'closed' });
+    expect(changed.data).toEqual(expect.objectContaining({ title: 'Ask for the offer', status: 'closed', activity_at: '2027-01-12T09:00:00.000Z' }));
+
+    const plan = (type) => callTool(salesperson, 'add_activity', { ...onPartner, type, title: 'Renewal', activity_at: '2027-01-11T10:00:00+01:00' });
+    expect((await plan('meeting')).isError).toBe(true);
+    expect((await plan('task')).isError).toBe(false);
+    const { rows } = await db.query('SELECT type, assigned_to FROM crm_partner_activities WHERE partner_id = $1', [partner.id]);
+    expect(rows).toEqual([{ type: 'task', assigned_to: salesperson.id }]);
+
+    expect((await callTool(salesperson, 'add_activity', { source_type: 'lead', source_id: String(otherTenantLeadId), type: 'task', title: 'x', activity_at: '2027-01-11T10:00:00Z' })).isError).toBe(true);
+  });
+
+  test('projects and documents open only when the company turns them on', async () => {
+    await db.query('UPDATE users SET can_create_projects = true WHERE id = $1', [salesperson.id]);
+    const { body: project } = await request(app).post('/api/projects')
+      .set('Authorization', `Bearer ${webTokens[salesperson.id]}`).send({ name: 'Mcp Project' });
+    await allow({ projects: 'write', documents: 'read' });
+    await reconnect(salesperson, 'crm.read crm.write');
+    expect(await listTools(salesperson)).toEqual(
+      ['create_project_task', 'get_project', 'search_documents', 'search_projects', 'update_project_task_status'],
+    );
+
+    expect((await callTool(salesperson, 'search_projects')).data.projects.map(({ id }) => id)).toEqual([project.id]);
+    const task = await callTool(salesperson, 'create_project_task', { project_id: project.id, name: 'Prepare the offer' });
+    expect(task.isError).toBe(false);
+    const { data: { tasks, statuses } } = await callTool(salesperson, 'get_project', { project_id: project.id });
+    expect(tasks.map(({ name }) => name)).toEqual(['Prepare the offer']);
+    const nextStatus = statuses.find(({ id }) => id !== tasks[0].status_id);
+    const moved = await callTool(salesperson, 'update_project_task_status', { project_id: project.id, task_id: tasks[0].id, status_id: nextStatus.id });
+    expect(moved.data.status_id).toBe(nextStatus.id);
+    expect((await callTool(salesperson, 'search_documents', { search: 'x' })).data).toEqual({ total: 0, documents: [] });
+
+    await db.query("INSERT INTO tenant_features (tenant_id, feature, is_enabled) VALUES ($1, 'projects', false)", [enabledTenantId]);
+    expect(await listTools(salesperson)).toEqual(['search_documents']);
+    await db.query("DELETE FROM tenant_features WHERE tenant_id = $1 AND feature = 'projects'", [enabledTenantId]);
   });
 });
 

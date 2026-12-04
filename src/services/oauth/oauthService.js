@@ -30,7 +30,7 @@ const audit = require('../auditService');
 const { OAuthError } = require('./oauthError');
 const { findClient, isRegisteredRedirectUri } = require('./oauthClientService');
 const { SCOPE_CRM_READ, SCOPE_CRM_WRITE, SCOPE_OFFLINE_ACCESS, mcpResourceUrl } = require('./oauthMetadata');
-const { getMcpConfig, allowsWriting } = require('../mcp/mcpConfigService');
+const { getMcpAccess, writableModules } = require('../mcp/mcpConfigService');
 
 const AUTHORIZATION_REQUEST_AUDIENCE = 'crmtree:oauth-authorization-request';
 const AUTHORIZATION_REQUEST_TTL = '10m';
@@ -50,7 +50,7 @@ function supportedScope(requestedScope) {
 // The company is known only once the user has signed in, so its limit is
 // applied on the consent screen and again when the user approves.
 async function scopeAllowedByTenant(scope, tenantId) {
-  if (allowsWriting(await getMcpConfig(tenantId))) return scope;
+  if (writableModules(await getMcpAccess(tenantId)).length) return scope;
   return scope.split(' ').filter((name) => name !== SCOPE_CRM_WRITE).join(' ');
 }
 
