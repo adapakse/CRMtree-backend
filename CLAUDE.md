@@ -158,6 +158,7 @@ listą jego plików w `paths:` i dopisz go poniżej.
 - `.claude/rules/maile-zeptomail.md` — maile systemowe (ZeptoMail, sandbox, linki w mailach)
 - `.claude/rules/whatsapp.md` — WhatsApp
 - `.claude/rules/leady-google-ads.md` — leady z formularzy Google Ads
+- `.claude/rules/mcp.md` — MCP, plugin dla asystentów AI (Claude, ChatGPT) i logowanie OAuth
 - `.claude/rules/dokumenty-faktura.md` — Dokumenty, typ „Faktura”
 - `.claude/rules/projekty-decyzje.md` — Projekty: decyzje biznesowe, aplikacja mobilna, poza zakresem
 - `.claude/rules/projekty-terminy.md` — Projekty: kontrola terminów
