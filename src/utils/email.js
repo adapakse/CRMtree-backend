@@ -1235,6 +1235,7 @@ module.exports = {
   sendProjectDeadlineSummary,
   sendProjectTaskReminder,
   sendProjectTaskAssigned,
+  htmlText,
   sendMail,
   sendTaskAssigned,
   sendDocumentStatusChanged,
