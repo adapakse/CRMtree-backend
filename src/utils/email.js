@@ -92,6 +92,17 @@ function logEmailMode() {
   }
 }
 
+// Domains reserved for testing (RFC 2606 / RFC 6761): no mailbox exists there.
+// Test accounts on production (tenant demo) use them — mail to a made-up
+// address bounces, and repeated bounces got the ZeptoMail account blocked.
+const RESERVED_TEST_DOMAINS = new Set(["example.com", "example.org", "example.net"]);
+const RESERVED_TEST_TLDS = [".example", ".test", ".invalid", ".localhost"];
+
+function isReservedTestAddress(address) {
+  const domain = String(address).trim().toLowerCase().split("@").pop();
+  return RESERVED_TEST_DOMAINS.has(domain) || RESERVED_TEST_TLDS.some((tld) => domain.endsWith(tld));
+}
+
 // ─── Główna funkcja wysyłki ───────────────────────────────────────────────────
 
 async function sendMail({ to, subject, html, text }) {
@@ -99,6 +110,17 @@ async function sendMail({ to, subject, html, text }) {
     logger.warn("email.sendMail: brak adresata, pomijam");
     return;
   }
+
+  const recipients = String(to).split(",").map((address) => address.trim()).filter(Boolean);
+  const deliverable = recipients.filter((address) => !isReservedTestAddress(address));
+  if (deliverable.length < recipients.length) {
+    logger.info("Email pominięty dla adresów testowych (domena zarezerwowana)", {
+      skipped: recipients.filter(isReservedTestAddress),
+      subject,
+    });
+  }
+  if (!deliverable.length) return;
+  to = deliverable.join(", ");
 
   // Development environments only log, unless sending is on or the credentials
   // are a ZeptoMail sandbox agent (which never delivers — see config.email.sandbox).
@@ -1228,6 +1250,7 @@ async function sendDailyDigest({ to, locale, recipientName, digest, date, tenant
 }
 
 module.exports = {
+  isReservedTestAddress,
   logEmailMode,
   sendDailyDigest,
   sendProjectTaskEndDateChanged,
@@ -1235,6 +1258,7 @@ module.exports = {
   sendProjectDeadlineSummary,
   sendProjectTaskReminder,
   sendProjectTaskAssigned,
+  htmlText,
   sendMail,
   sendTaskAssigned,
   sendDocumentStatusChanged,
