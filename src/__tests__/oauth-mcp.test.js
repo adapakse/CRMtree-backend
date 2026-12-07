@@ -71,6 +71,19 @@ describe('discovery', () => {
     }));
     expect(res.body.scopes_supported).toContain('offline_access');
   });
+
+  test('serves the OpenAI domain verification token as plain text once it is set', async () => {
+    delete process.env.OPENAI_APPS_CHALLENGE;
+    await request(app).get('/.well-known/openai-apps-challenge').expect(404);
+    process.env.OPENAI_APPS_CHALLENGE = 'challenge-token';
+    try {
+      const res = await request(app).get('/.well-known/openai-apps-challenge').expect(200);
+      expect(res.text).toBe('challenge-token');
+      expect(res.type).toBe('text/plain');
+    } finally {
+      delete process.env.OPENAI_APPS_CHALLENGE;
+    }
+  });
 });
 
 describe('dynamic client registration', () => {
