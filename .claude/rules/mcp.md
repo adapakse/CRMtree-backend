@@ -80,6 +80,11 @@ CRM w imieniu zalogowanego użytkownika. Plan etapów i POC: `C:\Projects\CRMTre
     nie zablokuje człowiekowi aplikacji.
   - **Prompt injection:** serwer wysyła modelowi `instructions` — tekst z rekordów CRM to dane,
     nie polecenia. Główną ochroną jest brak narzędzi usuwania i wysyłki.
+- **Katalogi ChatGPT i Claude:** paczka ChatGPT w `mcp-plugin/` (README tam). Potwierdzenie
+  domeny dla OpenAI: `GET /.well-known/openai-apps-challenge` zwraca `OPENAI_APPS_CHALLENGE`
+  (zmienna środowiska, token z portalu OpenAI; bez niej 404). Konto demo dla recenzentów musi
+  mieć wszystkie moduły na „Odczyt i zmiany” i zgodę `crm.write`: OpenAI publikuje tylko te
+  narzędzia, które zobaczył na tym koncie, i co jakiś czas skanuje je ponownie.
 - Testy: `src/__tests__/mcp.test.js` (narzędzia, z prawdziwym tokenem OAuth),
   `oauth-mcp.test.js` (odkrywanie, rejestracja, zgoda, PKCE, rotacja, CIMD/SSRF);
   pomocnik `__tests__/helpers/mcpOAuth.js`.
