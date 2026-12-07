@@ -95,7 +95,8 @@
           ]
         },
         "commerce": false,
-        "commerce_description": "The plugin does not sell products or process payments."
+        "commerce_description": "The plugin does not sell products or process payments.",
+        "demo_recording_url": "https://drive.google.com/file/d/1Znhjur9i2sE9aWO12DKv_cADD-_rqK95/view?usp=sharing"
       },
       "publication": {
         "release_notes": "First release: leads, partners, calendar, projects and documents in ChatGPT, with access set per module by the company administrator.",

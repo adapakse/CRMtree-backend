@@ -32,6 +32,12 @@ const ADDS_DATA = { readOnlyHint: false, destructiveHint: false, openWorldHint: 
 // Overwrites existing values, so AI apps can ask the user first.
 const CHANGES_DATA = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
+// Claude's directory reads a tool's display name from annotations.title (the older place in
+// the MCP spec), ChatGPT from title, so both carry the same name.
+function registerTool(server, name, config, handler) {
+  return server.registerTool(name, { ...config, annotations: { ...config.annotations, title: config.title } }, handler);
+}
+
 const PARTNER_CARD_FIELDS = ['company', 'status', 'nip', 'address', 'industry', 'website',
   'contact_name', 'contact_title', 'email', 'phone', 'contract_signed', 'contract_expires', 'contract_value', 'notes'];
 const PROJECT_FIELDS = ['id', 'key', 'name', 'description', 'status', 'start_date', 'end_date', 'partner_name', 'lead_name'];
@@ -117,7 +123,7 @@ const toToolHandler = (fn) => async (args) => {
 };
 
 function registerLeadTools(server, api, canWrite) {
-  server.registerTool('search_leads', {
+  registerTool(server, 'search_leads', {
     title: 'Search leads',
     description: 'Search leads visible to the user (own leads for a salesperson, the team for a manager). '
       + 'The search text matches company, contact, e-mail, NIP, phone, notes and tags. '
@@ -135,7 +141,7 @@ function registerLeadTools(server, api, canWrite) {
     return { total: result.total, leads: result.data.map((lead) => pickFields(lead, LEAD_LIST_FIELDS)) };
   }));
 
-  server.registerTool('get_lead', {
+  registerTool(server, 'get_lead', {
     title: 'Lead card',
     description: 'The full lead card: company data, contacts, stage, value, notes and activity history.',
     inputSchema: { lead_id: LEAD_ID },
@@ -143,14 +149,14 @@ function registerLeadTools(server, api, canWrite) {
   }, toToolHandler(({ lead_id: leadId }) => api.get(`/crm/leads/${leadId}`)));
 
   if (!canWrite) return;
-  server.registerTool('create_lead', {
+  registerTool(server, 'create_lead', {
     title: 'New lead',
     description: 'Create a lead owned by the signed-in user. Search first, so the company is not added twice.',
     inputSchema: { company: z.string().trim().min(1).max(200), nip: z.string().trim().max(20).optional(), ...LEAD_FIELDS },
     annotations: ADDS_DATA,
   }, toToolHandler(async (lead) => pickFields(await api.post('/crm/leads', lead), LEAD_LIST_FIELDS)));
 
-  server.registerTool('update_lead', {
+  registerTool(server, 'update_lead', {
     title: 'Change a lead',
     description: 'Change the stage or data of a lead. Send only the fields the user asked to change. '
       + 'A lead moves one stage at a time; a refused move answers with the allowed stages.',
@@ -165,7 +171,7 @@ function registerLeadTools(server, api, canWrite) {
   }, toToolHandler(async ({ lead_id: leadId, ...changes }) =>
     pickFields(await api.patch(`/crm/leads/${leadId}`, changes), LEAD_LIST_FIELDS)));
 
-  server.registerTool('add_lead_note', {
+  registerTool(server, 'add_lead_note', {
     title: 'Add a note to a lead',
     description: 'Add a note to the lead history as the signed-in user. Use only when the user asks to save something.',
     inputSchema: { lead_id: LEAD_ID, ...NOTE_FIELDS },
@@ -179,7 +185,7 @@ function registerLeadTools(server, api, canWrite) {
 }
 
 function registerPartnerTools(server, api, canWrite) {
-  server.registerTool('search_partners', {
+  registerTool(server, 'search_partners', {
     title: 'Search customers',
     description: 'Search partners (existing customers): status, account manager, contract value, '
       + 'churn risk and the next planned activity.',
@@ -194,7 +200,7 @@ function registerPartnerTools(server, api, canWrite) {
     return { total: result.total, partners: result.data.map((partner) => pickFields(partner, PARTNER_LIST_FIELDS)) };
   }));
 
-  server.registerTool('get_partner', {
+  registerTool(server, 'get_partner', {
     title: 'Customer card',
     description: 'Company data, contact person and contract of one partner.',
     inputSchema: { partner_id: PARTNER_ID },
@@ -203,7 +209,7 @@ function registerPartnerTools(server, api, canWrite) {
     ({ partner_id: partnerId, ...pickFields(await api.get(`/crm/partners/${partnerId}`), PARTNER_CARD_FIELDS) })));
 
   if (!canWrite) return;
-  server.registerTool('update_partner', {
+  registerTool(server, 'update_partner', {
     title: 'Change a customer',
     description: 'Change the contact or company data of a partner. Send only the fields the user asked to change.',
     inputSchema: { partner_id: PARTNER_ID, address: z.string().trim().max(500).optional(), ...CONTACT_FIELDS },
@@ -211,7 +217,7 @@ function registerPartnerTools(server, api, canWrite) {
   }, toToolHandler(async ({ partner_id: partnerId, ...changes }) =>
     ({ partner_id: partnerId, ...pickFields(await api.patch(`/crm/partners/${partnerId}`, changes), PARTNER_CARD_FIELDS) })));
 
-  server.registerTool('add_partner_note', {
+  registerTool(server, 'add_partner_note', {
     title: 'Add a note to a customer',
     description: 'Add a note to the partner history as the signed-in user. Use only when the user asks to save something.',
     inputSchema: { partner_id: PARTNER_ID, ...NOTE_FIELDS },
@@ -223,7 +229,7 @@ function registerPartnerTools(server, api, canWrite) {
 }
 
 function registerCalendarTools(server, api, { includesLeads, canWrite, userId }) {
-  server.registerTool('get_my_day', {
+  registerTool(server, 'get_my_day', {
     title: 'My day',
     description: "The signed-in user's day in CRMtree: today's meetings, calls and tasks and overdue items"
       + (includesLeads ? ', leads waiting for a reaction (unread messages, missed calls) and the KPIs of this month.' : '.'),
@@ -237,7 +243,7 @@ function registerCalendarTools(server, api, { includesLeads, canWrite, userId })
     };
   }));
 
-  server.registerTool('get_calendar', {
+  registerTool(server, 'get_calendar', {
     title: 'Calendar',
     description: 'Dated meetings, calls and open tasks on leads and partners between two dates (both inclusive).',
     inputSchema: {
@@ -251,7 +257,7 @@ function registerCalendarTools(server, api, { includesLeads, canWrite, userId })
   }));
 
   if (!canWrite) return;
-  server.registerTool('add_activity', {
+  registerTool(server, 'add_activity', {
     title: 'Plan an activity',
     description: 'Plan a call, meeting or task for the signed-in user on a lead or a partner. Nobody is invited.',
     inputSchema: {
@@ -275,7 +281,7 @@ function registerCalendarTools(server, api, { includesLeads, canWrite, userId })
     return pickFields(created, AGENDA_FIELDS);
   }));
 
-  server.registerTool('update_activity', {
+  registerTool(server, 'update_activity', {
     title: 'Change an activity',
     description: 'Move a call, meeting or task to another time, rename it or close it. Ids come from get_my_day or get_calendar.',
     inputSchema: {
@@ -291,7 +297,7 @@ function registerCalendarTools(server, api, { includesLeads, canWrite, userId })
 }
 
 function registerProjectTools(server, api, canWrite) {
-  server.registerTool('search_projects', {
+  registerTool(server, 'search_projects', {
     title: 'Search projects',
     description: 'Projects the user can open.',
     inputSchema: {
@@ -304,7 +310,7 @@ function registerProjectTools(server, api, canWrite) {
     return { total: result.total, projects: result.items.map((project) => pickFields(project, PROJECT_FIELDS)) };
   }));
 
-  server.registerTool('get_project', {
+  registerTool(server, 'get_project', {
     title: 'Project and its tasks',
     description: 'One project with its tasks and the list of task statuses (status_id of a task).',
     inputSchema: { project_id: PROJECT_ID },
@@ -321,7 +327,7 @@ function registerProjectTools(server, api, canWrite) {
   }));
 
   if (!canWrite) return;
-  server.registerTool('create_project_task', {
+  registerTool(server, 'create_project_task', {
     title: 'New project task',
     description: 'Add a task to a project. People are assigned in CRMtree.',
     inputSchema: {
@@ -335,7 +341,7 @@ function registerProjectTools(server, api, canWrite) {
   }, toToolHandler(async ({ project_id: projectId, ...task }) =>
     pickFields(await api.post(`/projects/${projectId}/tasks`, task), PROJECT_TASK_FIELDS)));
 
-  server.registerTool('update_project_task_status', {
+  registerTool(server, 'update_project_task_status', {
     title: 'Change a task status',
     description: 'Move a project task to another status.',
     inputSchema: {
@@ -349,7 +355,7 @@ function registerProjectTools(server, api, canWrite) {
 }
 
 function registerDocumentTools(server, api) {
-  server.registerTool('search_documents', {
+  registerTool(server, 'search_documents', {
     title: 'Search documents',
     description: 'Contracts, invoices and other documents the user can open: number, parties, dates and status. '
       + 'The content of the files is not available.',

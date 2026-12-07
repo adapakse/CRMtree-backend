@@ -84,7 +84,9 @@ CRM w imieniu zalogowanego użytkownika. Plan etapów i POC: `C:\Projects\CRMTre
   domeny dla OpenAI: `GET /.well-known/openai-apps-challenge` zwraca `OPENAI_APPS_CHALLENGE`
   (zmienna środowiska, token z portalu OpenAI; bez niej 404). Konto demo dla recenzentów musi
   mieć wszystkie moduły na „Odczyt i zmiany” i zgodę `crm.write`: OpenAI publikuje tylko te
-  narzędzia, które zobaczył na tym koncie, i co jakiś czas skanuje je ponownie.
+  narzędzia, które zobaczył na tym koncie, i co jakiś czas skanuje je ponownie. Każde narzędzie ma
+  nazwę w `title` i w `annotations.title` (katalog Claude czyta to drugie) — rejestruj je przez
+  `registerTool` z `mcpTools.js`. Strona z instrukcją dla katalogu Claude: `crmtree.pl/ai-assistants`.
 - Testy: `src/__tests__/mcp.test.js` (narzędzia, z prawdziwym tokenem OAuth),
   `oauth-mcp.test.js` (odkrywanie, rejestracja, zgoda, PKCE, rotacja, CIMD/SSRF);
   pomocnik `__tests__/helpers/mcpOAuth.js`.

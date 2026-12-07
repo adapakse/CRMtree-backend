@@ -122,6 +122,7 @@ describe('protocol', () => {
     expect(tools.map((tool) => tool.name).sort())
       .toEqual(['get_calendar', 'get_lead', 'get_my_day', 'get_partner', 'search_leads', 'search_partners']);
     for (const tool of tools) expect(tool.annotations.readOnlyHint).toBe(true);
+    for (const tool of tools) expect(tool.annotations.title).toBe(tool.title);
   });
 });
 
