@@ -45,9 +45,9 @@ const PROJECT_TASK_FIELDS = ['id', 'task_number', 'name', 'description', 'status
 const DOCUMENT_FIELDS = ['id', 'doc_number', 'name', 'doc_type', 'status', 'entities', 'contract_subject', 'signing_date',
   'expiration_date', 'owner_name', 'invoice_number', 'gross_amount', 'currency', 'payment_status'];
 
-const LEAD_ID = z.number().int().positive().describe('Lead id from search_leads');
-const PARTNER_ID = z.string().uuid().describe('crm_uuid from search_partners');
-const PROJECT_ID = z.string().uuid().describe('Project id from search_projects');
+const LEAD_ID = z.number().int().positive().describe('Lead id');
+const PARTNER_ID = z.string().uuid().describe('Partner id (crm_uuid)');
+const PROJECT_ID = z.string().uuid().describe('Project id');
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const CONTACT_FIELDS = {
   contact_name: z.string().trim().max(200).optional(),
@@ -151,20 +151,20 @@ function registerLeadTools(server, api, canWrite) {
   if (!canWrite) return;
   registerTool(server, 'create_lead', {
     title: 'New lead',
-    description: 'Create a lead owned by the signed-in user. Search first, so the company is not added twice.',
+    description: 'Create a lead owned by the signed-in user. It does not check whether the company is already a lead.',
     inputSchema: { company: z.string().trim().min(1).max(200), nip: z.string().trim().max(20).optional(), ...LEAD_FIELDS },
     annotations: ADDS_DATA,
   }, toToolHandler(async (lead) => pickFields(await api.post('/crm/leads', lead), LEAD_LIST_FIELDS)));
 
   registerTool(server, 'update_lead', {
     title: 'Change a lead',
-    description: 'Change the stage or data of a lead. Send only the fields the user asked to change. '
+    description: 'Change the stage or data of a lead. Fields left out stay unchanged. '
       + 'A lead moves one stage at a time; a refused move answers with the allowed stages.',
     inputSchema: {
       lead_id: LEAD_ID,
       company: z.string().trim().min(1).max(200).optional(),
-      stage: z.string().max(100).optional().describe('Stage key, as returned by search_leads'),
-      lost_reason: z.string().trim().max(500).optional().describe('Only when the lead is lost'),
+      stage: z.string().max(100).optional().describe('Stage key of a lead'),
+      lost_reason: z.string().trim().max(500).optional().describe('Reason why the lead was lost'),
       ...LEAD_FIELDS,
     },
     annotations: CHANGES_DATA,
@@ -173,7 +173,7 @@ function registerLeadTools(server, api, canWrite) {
 
   registerTool(server, 'add_lead_note', {
     title: 'Add a note to a lead',
-    description: 'Add a note to the lead history as the signed-in user. Use only when the user asks to save something.',
+    description: 'Add a note to the lead history as the signed-in user.',
     inputSchema: { lead_id: LEAD_ID, ...NOTE_FIELDS },
     annotations: ADDS_DATA,
   }, toToolHandler(async ({ lead_id: leadId, ...note }) => {
@@ -211,7 +211,7 @@ function registerPartnerTools(server, api, canWrite) {
   if (!canWrite) return;
   registerTool(server, 'update_partner', {
     title: 'Change a customer',
-    description: 'Change the contact or company data of a partner. Send only the fields the user asked to change.',
+    description: 'Change the contact or company data of a partner. Fields left out stay unchanged.',
     inputSchema: { partner_id: PARTNER_ID, address: z.string().trim().max(500).optional(), ...CONTACT_FIELDS },
     annotations: CHANGES_DATA,
   }, toToolHandler(async ({ partner_id: partnerId, ...changes }) =>
@@ -219,7 +219,7 @@ function registerPartnerTools(server, api, canWrite) {
 
   registerTool(server, 'add_partner_note', {
     title: 'Add a note to a customer',
-    description: 'Add a note to the partner history as the signed-in user. Use only when the user asks to save something.',
+    description: 'Add a note to the partner history as the signed-in user.',
     inputSchema: { partner_id: PARTNER_ID, ...NOTE_FIELDS },
     annotations: ADDS_DATA,
   }, toToolHandler(async ({ partner_id: partnerId, ...note }) => {
@@ -283,7 +283,7 @@ function registerCalendarTools(server, api, { includesLeads, canWrite, userId })
 
   registerTool(server, 'update_activity', {
     title: 'Change an activity',
-    description: 'Move a call, meeting or task to another time, rename it or close it. Ids come from get_my_day or get_calendar.',
+    description: 'Move a call, meeting or task to another time, rename it or close it.',
     inputSchema: {
       ...ACTIVITY_OWNER,
       activity_id: z.number().int().positive(),
@@ -346,8 +346,8 @@ function registerProjectTools(server, api, canWrite) {
     description: 'Move a project task to another status.',
     inputSchema: {
       project_id: PROJECT_ID,
-      task_id: z.string().uuid().describe('Task id from get_project'),
-      status_id: z.string().uuid().describe('Status id from get_project'),
+      task_id: z.string().uuid().describe('Project task id'),
+      status_id: z.string().uuid().describe('Task status id of the project'),
     },
     annotations: CHANGES_DATA,
   }, toToolHandler(async ({ project_id: projectId, task_id: taskId, status_id: statusId }) =>

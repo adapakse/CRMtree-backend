@@ -87,6 +87,8 @@ CRM w imieniu zalogowanego użytkownika. Plan etapów i POC: `C:\Projects\CRMTre
   narzędzia, które zobaczył na tym koncie, i co jakiś czas skanuje je ponownie. Każde narzędzie ma
   nazwę w `title` i w `annotations.title` (katalog Claude czyta to drugie) — rejestruj je przez
   `registerTool` z `mcpTools.js`. Strona z instrukcją dla katalogu Claude: `crmtree.pl/ai-assistants`.
+  Opisy narzędzi i parametrów mówią tylko, co narzędzie robi — bez poleceń dla modelu („use only
+  when…”, „search first”) i bez odwołań do innych narzędzi: katalog Claude wymaga tego oświadczeniem.
 - Testy: `src/__tests__/mcp.test.js` (narzędzia, z prawdziwym tokenem OAuth),
   `oauth-mcp.test.js` (odkrywanie, rejestracja, zgoda, PKCE, rotacja, CIMD/SSRF);
   pomocnik `__tests__/helpers/mcpOAuth.js`.
