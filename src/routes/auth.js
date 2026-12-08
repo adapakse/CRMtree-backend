@@ -18,9 +18,9 @@ const googleLogin = require('../services/googleLogin');
 
 // Resolves the active tenant id for a recognized tenant-subdomain request host,
 // or undefined when the host isn't a tenant-subdomain shape (universal app.*
-// login, which must still allow any tenant's email — ambiguity there is a
-// separate, unresolved problem). Mirrors the guard in middleware/auth.js so
-// the same hostname always means the same tenant at login time and after.
+// login, which must still allow any tenant's email). Mirrors the guard in
+// middleware/auth.js so the same hostname always means the same tenant at
+// login time and after.
 async function resolveHostTenantId(req) {
   return resolveTenantIdForHost(resolveRequestHost(req));
 }
@@ -315,9 +315,8 @@ async function findGoogleAccounts(email, { hostTenantId, client }) {
     const allowed = usable.filter((u) => MOBILE_ROLES.includes(u.crm_role));
     return allowed.length ? { accounts: allowed } : { error: 'role_not_allowed' };
   }
-  // Web password login has no company picker either (it takes LIMIT 1 for the
-  // e-mail on the shared host); we pick deterministically: the account used most
-  // recently, then by company name.
+  // Web password login has no company picker either; we pick deterministically:
+  // the account used most recently, then by company name.
   return { accounts: [usable[0]] };
 }
 
@@ -521,7 +520,7 @@ router.post('/login', loginLimitByIp, loginLimitByEmail, injectAuditContext, asy
     // resolves nondeterministically (whichever row LIMIT 1 happens to return)
     // and the session gets rejected right after by the TENANT_HOST_MISMATCH
     // guard in middleware/auth.js. The universal app.* host has no slug to
-    // scope by and keeps the old (still ambiguous) behavior.
+    // scope by, so there the password decides which account it is.
     const hostTenantId = await resolveHostTenantId(req);
     if (hostTenantId === null) {
       return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
@@ -529,29 +528,41 @@ router.post('/login', loginLimitByIp, loginLimitByEmail, injectAuditContext, asy
     const params = [email.trim()];
     let tenantFilter = '';
     if (hostTenantId !== undefined) {
-      tenantFilter = 'AND tenant_id = $2';
+      tenantFilter = 'AND u.tenant_id = $2';
       params.push(hostTenantId);
     }
 
-    const { rows } = await db.query(
-      `SELECT id, email, first_name, last_name, display_name,
-              is_admin, is_active, crm_role, tenant_id, is_super_admin,
-              password_hash, must_change_password
-       FROM users WHERE lower(email) = lower($1) ${tenantFilter} LIMIT 1`,
+    // One email may have an account in several tenants, each with its own
+    // password. When the same password fits more than one, the account used most
+    // recently wins, as in the Google sign-in.
+    const { rows: accounts } = await db.query(
+      `SELECT u.id, u.email, u.first_name, u.last_name, u.display_name,
+              u.is_admin, u.is_active, u.crm_role, u.tenant_id, u.is_super_admin,
+              u.password_hash, u.must_change_password,
+              (t.deleted_at IS NOT NULL) AS tenant_deleted
+       FROM users u LEFT JOIN tenants t ON t.id = u.tenant_id
+       WHERE lower(u.email) = lower($1) ${tenantFilter}
+       ORDER BY t.is_active DESC NULLS LAST, u.last_login_at DESC NULLS LAST, u.id`,
       params
     );
 
-    if (!rows.length) {
+    if (!accounts.length) {
       return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
     }
-    const user = rows[0];
 
-    if (!user.is_active)      return res.status(401).json({ error: 'Konto jest nieaktywne' });
-    if (await isTenantDeleted(user.tenant_id)) return res.status(401).json({ error: 'Tenant nie jest już dostępny.' });
-    if (!user.password_hash)  return res.status(401).json({ error: 'To konto używa logowania SSO — zaloguj się przez Google Workspace' });
+    const usable = accounts.filter((a) => a.is_active && !a.tenant_deleted && a.password_hash);
+    if (!usable.length) {
+      const [blocked] = accounts;
+      if (!blocked.is_active)     return res.status(401).json({ error: 'Konto jest nieaktywne' });
+      if (blocked.tenant_deleted) return res.status(401).json({ error: 'Tenant nie jest już dostępny.' });
+      return res.status(401).json({ error: 'To konto używa logowania SSO — zaloguj się przez Google Workspace' });
+    }
 
-    const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+    let user = null;
+    for (const account of usable) {
+      if (await bcrypt.compare(password, account.password_hash)) { user = account; break; }
+    }
+    if (!user) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
 
     const accessToken              = signAccessToken(user);
     const { token: refreshToken, hash } = signRefreshToken(user);
