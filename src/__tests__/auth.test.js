@@ -100,6 +100,61 @@ describe("POST /api/auth/login", () => {
     await db.query(`UPDATE users SET is_active = TRUE WHERE email = $1`, [USER_EMAIL]);
   });
 
+  describe("same email in two tenants", () => {
+    const EMAIL = "multi@auth-test.crmtree.local";
+    const OTHER_PASSWORD = "OtherPass456!";
+    let otherTenantId;
+    const accounts = {};
+
+    const login = (password) => request(app).post("/api/auth/login").send({ email: EMAIL, password });
+    const accountOf = async (res) => {
+      const me = await request(app).get("/api/auth/me").set("Authorization", `Bearer ${res.body.access_token}`);
+      return me.body.id;
+    };
+    const clearOther = async () => {
+      await db.query(`DELETE FROM audit_logs     WHERE tenant_id = $1`, [otherTenantId]);
+      await db.query(`DELETE FROM refresh_tokens WHERE tenant_id = $1`, [otherTenantId]);
+    };
+
+    beforeAll(async () => {
+      const { rows: [other] } = await db.query(
+        `INSERT INTO tenants (name, slug, is_active) VALUES ('Auth Test Tenant 2', 'zz-auth-test-2', TRUE)
+         ON CONFLICT (slug) DO UPDATE SET is_active = TRUE, deleted_at = NULL RETURNING id`,
+      );
+      otherTenantId = other.id;
+      for (const [key, tenant, password] of [["a", tenantId, PASSWORD], ["b", otherTenantId, OTHER_PASSWORD]]) {
+        const { rows: [u] } = await db.query(
+          `INSERT INTO users (email, first_name, last_name, is_active, password_hash, tenant_id)
+           VALUES ($1, 'Multi', 'AuthTest', TRUE, $2, $3) RETURNING id`,
+          [EMAIL, await bcrypt.hash(password, 4), tenant],
+        );
+        accounts[key] = u.id;
+      }
+    });
+    afterAll(clearOther);
+
+    test("each password opens its own account, whichever was used last", async () => {
+      for (const [password, key] of [[PASSWORD, "a"], [OTHER_PASSWORD, "b"], [PASSWORD, "a"], [PASSWORD, "a"], [OTHER_PASSWORD, "b"]]) {
+        const res = await login(password);
+        expect(res.status).toBe(200);
+        expect(await accountOf(res)).toBe(accounts[key]);
+      }
+    });
+
+    test("an inactive account does not block the other one", async () => {
+      await db.query(`UPDATE users SET is_active = FALSE WHERE id = $1`, [accounts.b]);
+      expect((await login(PASSWORD)).status).toBe(200);
+      expect((await login(OTHER_PASSWORD)).status).toBe(401);
+      await db.query(`UPDATE users SET is_active = TRUE WHERE id = $1`, [accounts.b]);
+    });
+
+    test("the same password in both opens the account used most recently", async () => {
+      await db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [await bcrypt.hash(PASSWORD, 4), accounts.b]);
+      await db.query(`UPDATE users SET last_login_at = now() + interval '1 minute' WHERE id = $1`, [accounts.b]);
+      expect(await accountOf(await login(PASSWORD))).toBe(accounts.b);
+    });
+  });
+
   test("400 when email or password missing", async () => {
     const res = await request(app)
       .post("/api/auth/login")
