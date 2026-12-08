@@ -1,0 +1,668 @@
+{
+  "codes": {
+    "'key' jest wymagany": "SETTINGS_KEY_REQUIRED",
+    "'value' (treść tooltip) jest wymagana": "SETTINGS_TOOLTIP_VALUE_REQUIRED",
+    "A company with this NIP is already configured": "KSEF_COMPANY_ALREADY_EXISTS",
+    "A cost category is listed more than once": "PROJECT_FINANCE_CATEGORY_DUPLICATE",
+    "Access denied": "ACCESS_DENIED",
+    "Account inactive": "AUTH_ACCOUNT_INACTIVE",
+    "Admin access required": "AUTH_ADMIN_REQUIRED",
+    "Aktywność nie znaleziona": "LEAD_ACTIVITY_NOT_FOUND",
+    "An inactive cost category cannot be added to the budget": "PROJECT_FINANCE_CATEGORY_INACTIVE_BUDGET",
+    "An invoice cannot be sent for signing": "DOC_INVOICE_CANNOT_BE_SIGNED",
+    "An invoice registered from KSeF or linked to project costs cannot change its type": "INVOICE_TYPE_CHANGE_NOT_ALLOWED",
+    "An original amount requires both original_amount and original_currency": "PROJECT_FINANCE_ORIGINAL_AMOUNT_INCOMPLETE",
+    "Aplikacja mobilna CRMtree jest przeznaczona dla handlowców. Zaloguj się w przeglądarce.": "AUTH_MOBILE_SALESPEOPLE_ONLY",
+    "Artykuł jest już generowany — poczekaj na zakończenie.": "SEO_ARTICLE_ALREADY_GENERATING",
+    "Assignee not found": "WORKFLOW_ASSIGNEE_NOT_FOUND",
+    "Attachment not found": "ATTACHMENT_NOT_FOUND",
+    "Attachment write access required": "ATTACHMENT_WRITE_ACCESS_REQUIRED",
+    "Autor ma przypisane artykuły — dezaktywuj go zamiast usuwać.": "SEO_AUTHOR_HAS_ARTICLES",
+    "Body must be a key/value object": "SETTINGS_BODY_NOT_OBJECT",
+    "Brak NIP-ów": "CALL_ANALYSIS_NIPS_MISSING",
+    "Brak dostępu": "ACCESS_DENIED",
+    "Brak dostępu do danych tego handlowca.": "USER_SALESPERSON_DATA_FORBIDDEN",
+    "Brak gotowej propozycji odświeżenia do zastosowania.": "SEO_REFRESH_PROPOSAL_NOT_READY",
+    "Brak kolejności do zapisania": "FIELD_ORDER_EMPTY",
+    "Brak kolumny NIP leada w pliku CSV.": "CALL_ANALYSIS_CSV_NIP_COLUMN_MISSING",
+    "Brak logo": "LEAD_LOGO_MISSING",
+    "Brak numeru telefonu do wysyłki SMS.": "SMS_NO_PHONE_NUMBER",
+    "Brak numeru telefonu do wysyłki WhatsApp.": "WHATSAPP_PHONE_NUMBER_MISSING",
+    "Brak pliku": "FILE_MISSING",
+    "Brak pliku (dozwolone: JPEG, PNG, WebP, max 5 MB).": "SEO_IMAGE_FILE_MISSING_5MB",
+    "Brak pliku (dozwolone: JPEG, PNG, WebP, max 8 MB).": "SEO_IMAGE_FILE_MISSING_8MB",
+    "Brak podłączonego konta Gmail": "GMAIL_ACCOUNT_NOT_CONNECTED",
+    "Brak podłączonego konta Outlook": "OUTLOOK_NOT_CONNECTED",
+    "Brak podłączonego konta Yandex": "YANDEX_NOT_CONNECTED",
+    "Brak podłączonego konta Zoho": "ZOHO_NOT_CONNECTED",
+    "Brak prawidłowych NIP-ów": "CALL_ANALYSIS_NIPS_NONE_VALID",
+    "Brak pól": "GROUP_NO_FIELDS",
+    "Brak pól do aktualizacji": "LEAD_NO_FIELDS_TO_UPDATE",
+    "Brak pól do aktualizacji.": "SEO_NO_FIELDS_TO_UPDATE",
+    "Brak pól do zmiany": "SETTINGS_NO_FIELDS_TO_UPDATE",
+    "Brak tokenu PBX. Skonfiguruj swój token w Moich ustawieniach.": "PBX_TOKEN_MISSING",
+    "Brak treści notatki": "CALL_ANALYSIS_NOTE_EMPTY",
+    "Brak uprawnień": "PERMISSION_DENIED",
+    "Brak uprawnień do edycji tej aktywności": "LEAD_ACTIVITY_EDIT_FORBIDDEN",
+    "Brak uprawnień do modułu CRM. Wymagana rola: salesperson lub sales_manager.": "AUTH_CRM_ROLE_REQUIRED",
+    "Brak uprawnień do modułu Prospekty.": "PROSPECT_MODULE_ACCESS_DENIED",
+    "Brak uprawnień do odwołania tej nieobecności.": "SUBSTITUTION_CANCEL_FORBIDDEN",
+    "Brak uprawnień redaktora SEO.": "SEO_EDITOR_PERMISSION_REQUIRED",
+    "Błąd aktualizacji stanu przeczytania": "GMAIL_READ_STATE_UPDATE_FAILED",
+    "Błąd pobierania danych SIP z PBX": "PBX_SIP_FETCH_FAILED",
+    "Błąd pobierania statusu PBX": "PBX_STATUS_FETCH_FAILED",
+    "Błąd pobierania wątku: ": "EMAIL_THREAD_FETCH_FAILED",
+    "Błąd pobierania załącznika: ": "EMAIL_ATTACHMENT_FETCH_FAILED",
+    "Błąd serwera": "SERVER_ERROR",
+    "Błąd usuwania tokenu": "PBX_TOKEN_DELETE_FAILED",
+    "Błąd wysyłki SMS": "SMS_SEND_FAILED",
+    "Błąd wysyłki emaila: ": "EMAIL_SEND_FAILED",
+    "Błąd zapisu połączenia": "PBX_CALL_SAVE_FAILED",
+    "Błąd zapisu tokenu": "PBX_TOKEN_SAVE_FAILED",
+    "Call not found in PBX history": "PBX_CALL_NOT_FOUND",
+    "Cannot delete group with active documents. Reassign documents first.": "GROUP_HAS_ACTIVE_DOCUMENTS",
+    "Cannot delete your own account": "USER_CANNOT_DELETE_SELF",
+    "Cannot modify admin accounts": "USER_CANNOT_MODIFY_ADMIN",
+    "Company not found": "KSEF_COMPANY_NOT_FOUND",
+    "Cost item not found": "PROJECT_FINANCE_COST_NOT_FOUND",
+    "Custom range needs valid dates (YYYY-MM or YYYY-MM-DD) with from <= to.": "DASHBOARD_CUSTOM_RANGE_INVALID",
+    "Data \"aktywny do\" nie może być w przeszłości.": "LEAD_ACTIVE_UNTIL_IN_PAST",
+    "Data końca nie może być wcześniejsza niż data początku.": "SUBSTITUTION_END_BEFORE_START",
+    "Document group not found": "DOC_GROUP_NOT_FOUND",
+    "Document has no file attached": "DOC_NO_FILE_ATTACHED",
+    "Document not found": "DOC_NOT_FOUND",
+    "Document not in this group": "DOC_NOT_IN_GROUP",
+    "Etap nie znaleziony.": "STAGE_NOT_FOUND",
+    "Full access required": "ATTACHMENT_FULL_ACCESS_REQUIRED",
+    "Full access to at least one group is required to create documents": "DOC_GROUP_FULL_ACCESS_REQUIRED",
+    "Google sign-in could not be started.": "AUTH_GOOGLE_START_FAILED",
+    "Group name already exists": "GROUP_NAME_EXISTS",
+    "Group not found": "GROUP_NOT_FOUND",
+    "Grupa nie znaleziona": "GROUP_NOT_FOUND",
+    "Inny prospekt ma już ten NIP. Sprawdź duplikaty.": "PROSPECT_NIP_USED_BY_OTHER_PROSPECT",
+    "Inny rekord ma już podany NIP. Sprawdź duplikaty.": "PROSPECT_NIP_USED_BY_OTHER_RECORD",
+    "Integracja z Facebookiem nie jest skonfigurowana na serwerze (brak danych aplikacji Meta). Skontaktuj się z administratorem.": "SEO_FACEBOOK_NOT_CONFIGURED",
+    "Integracja z LinkedIn nie jest skonfigurowana na serwerze (brak danych aplikacji LinkedIn). Skontaktuj się z administratorem.": "SEO_LINKEDIN_NOT_CONFIGURED",
+    "Invalid NIP": "KSEF_NIP_INVALID",
+    "Invalid UUID": "COMMON_INVALID_ID",
+    "Invalid currency code": "FINANCE_INVALID_CURRENCY_CODE",
+    "Invalid exchange rate date": "FINANCE_INVALID_RATE_DATE",
+    "Invalid filename": "ATTACHMENT_INVALID_FILENAME",
+    "Invalid leadId": "CONSENT_LEAD_ID_INVALID",
+    "Invalid or expired refresh token": "REFRESH_TOKEN_REUSED",
+    "Invalid started_at": "PBX_INVALID_STARTED_AT",
+    "Invalid time, expected HH:MM": "PROJECT_INVALID_TIME",
+    "Invalid token": "AUTH_TOKEN_INVALID",
+    "Invoice fields can be set only on documents of type invoice": "DOC_INVOICE_FIELDS_WRONG_TYPE",
+    "Invoice not found": "KSEF_INVOICE_NOT_FOUND",
+    "KSeF could not be reached to verify the token; try again later": "KSEF_UNREACHABLE",
+    "KSeF integration is not configured": "KSEF_NOT_CONFIGURED",
+    "KSeF rejected the token for this NIP": "KSEF_TOKEN_REJECTED",
+    "Kampania nie jest w archiwum": "CAMPAIGN_NOT_ARCHIVED",
+    "Kampania nie ma szablonu": "CAMPAIGN_TEMPLATE_MISSING",
+    "Klucz API jest wymagany — ten dostawca nie ma jeszcze zapisanego klucza.": "AI_PROVIDER_KEY_MISSING",
+    "Konto zewnętrzne ma dostęp tylko do modułu Projekty.": "AUTH_EXTERNAL_ACCOUNT_PROJECTS_ONLY",
+    "Kwartał musi być w zakresie 1-4": "FINANCE_BUDGET_QUARTER_INVALID",
+    "Lead jest już zarchiwizowany.": "LEAD_ALREADY_ARCHIVED",
+    "Lead jest na Holdzie — zdejmij Hold przed zmianą etapu.": "LEAD_ON_HOLD_STAGE_CHANGE",
+    "Lead już istnieje": "PROSPECT_LEAD_ALREADY_EXISTS",
+    "Lead już jest w onboardingu": "LEAD_ALREADY_IN_ONBOARDING",
+    "Lead nie jest na Holdzie.": "LEAD_NOT_ON_HOLD",
+    "Lead nie znaleziony": "LEAD_NOT_FOUND",
+    "Lead z tym NIP już istnieje w CRM.": "PROSPECT_LEAD_NIP_ALREADY_IN_CRM",
+    "Lejek musi mieć co najmniej jeden aktywny etap — nowe leady muszą gdzieś powstawać.": "STAGE_MIN_ONE_ACTIVE_REQUIRED",
+    "Logowanie SSO (SAML) nie jest jeszcze skonfigurowane dla tego tenanta.": "AUTH_SSO_NOT_CONFIGURED",
+    "Manager Sprzedaży nie jest przypisany do żadnej grupy. ": "AUTH_SALES_MANAGER_NO_GROUP",
+    "Miejsca można usuwać tylko przed zatwierdzeniem wpisu.": "SEO_PLACEHOLDER_DELETE_AFTER_APPROVAL",
+    "Miejsca można uzupełniać tylko przed zatwierdzeniem wpisu.": "SEO_PLACEHOLDER_FILL_AFTER_APPROVAL",
+    "Minimum 8 znaków": "USER_PASSWORD_MIN_LENGTH",
+    "Możesz rejestrować nieobecność tylko dla siebie (lub, jako manager, dla osób ze swojej grupy).": "SUBSTITUTION_OWN_OR_GROUP_ONLY",
+    "Można usunąć tylko szkic kampanii. Wysłaną kampanię zarchiwizuj.": "CAMPAIGN_DELETE_DRAFT_ONLY",
+    "Musi pozostać co najmniej jeden aktywny status": "PROJECT_CONFIG_MIN_ONE_ACTIVE_STATUS",
+    "Najpierw wyślij test do siebie — szablon nie był testowany albo zmienił się w SendGrid od ostatniego testu.": "CAMPAIGN_TEST_REQUIRED",
+    "Najpierw zapisz klucz API SendGrid": "CAMPAIGN_SENDGRID_KEY_MISSING",
+    "Nazwa pola jest wymagana": "FIELD_NAME_REQUIRED",
+    "Nie ma etapu, na który można przenieść leady z tego etapu.": "STAGE_NO_TARGET_FOR_LEADS",
+    "Nie ma takiego typu zgody": "CONSENT_TYPE_UNKNOWN",
+    "Nie możesz edytować tego partnera — jego manager nie należy do Twojej grupy.": "PARTNER_MANAGER_NOT_IN_GROUP",
+    "Nie można usunąć ostatniego etapu lejka — nowe leady muszą gdzieś powstawać.": "STAGE_LAST_CANNOT_BE_DELETED",
+    "Nie można wskazać tej osoby — ma ona własną nieobecność w nakładającym się terminie.": "SUBSTITUTION_SUBSTITUTE_ABSENT",
+    "Nie można wskazać tej samej osoby jako zastępcy.": "SUBSTITUTION_SELF_AS_SUBSTITUTE",
+    "Nie można zarchiwizować tej kampanii (trwa wysyłka albo już jest w archiwum)": "CAMPAIGN_ARCHIVE_NOT_ALLOWED",
+    "Nie rozpoznano dostawcy dla tego klucza — żaden z obsługiwanych go nie przyjął.": "AI_PROVIDER_NOT_RECOGNIZED",
+    "Nie udało się nadać unikalnego kodu etapu.": "STAGE_CODE_GENERATION_FAILED",
+    "Nie udało się znaleźć zdjęcia w Pexels.": "SEO_PEXELS_PHOTO_NOT_FOUND",
+    "Nie wiadomo, u jakiego dostawcy zapisać tę funkcję — podaj klucz API.": "AI_PROVIDER_UNKNOWN_FOR_FEATURE",
+    "Nie znaleziono": "NOT_FOUND",
+    "Nie znaleziono kampanii": "CAMPAIGN_NOT_FOUND",
+    "Nie znaleziono miejsca do uzupełnienia.": "SEO_PLACEHOLDER_NOT_FOUND",
+    "Nie znaleziono partnera": "PARTNER_NOT_FOUND_PL",
+    "Nie znaleziono pola": "FIELD_NOT_FOUND",
+    "Nie znaleziono pozycji słownika": "PROJECT_CONFIG_ITEM_NOT_FOUND",
+    "Nie znaleziono pól do uporządkowania": "FIELD_ORDER_FIELDS_NOT_FOUND",
+    "Nie znaleziono szkicu kampanii": "CAMPAIGN_DRAFT_NOT_FOUND",
+    "Nie znaleziono wpisu nieobecności.": "SUBSTITUTION_ABSENCE_NOT_FOUND",
+    "Nie znaleziono wskazanego użytkownika.": "SUBSTITUTION_USER_NOT_FOUND",
+    "Nie znaleziono zalogowanego urządzenia.": "AUTH_DEVICE_NOT_FOUND",
+    "Nie znaleziono.": "NOT_FOUND",
+    "Niepoprawna zgoda": "CONSENT_INVALID",
+    "Niepoprawny adres do odpowiedzi (reply_to)": "SENDGRID_REPLY_TO_INVALID",
+    "Niepoprawny identyfikator": "CONSENT_ID_INVALID",
+    "Niepoprawny identyfikator szablonu": "CAMPAIGN_TEMPLATE_ID_INVALID",
+    "Niepoprawny identyfikator szablonu SendGrid": "CAMPAIGN_SENDGRID_TEMPLATE_ID_INVALID",
+    "Niepoprawny klucz API SendGrid": "SENDGRID_API_KEY_INVALID",
+    "Niepoprawny klucz weryfikacji webhooka — wklej „Verification Key” z SendGrid (EC P-256, base64)": "SENDGRID_WEBHOOK_KEY_INVALID",
+    "Nieprawidłowy NIP": "CALL_ANALYSIS_NIP_INVALID",
+    "Nieprawidłowy NIP (wymagane 10 cyfr)": "CALL_ANALYSIS_NIP_INVALID_10_DIGITS",
+    "Nieprawidłowy PAT token — ip-pbx.eu odrzucił autoryzację.": "PBX_PAT_TOKEN_REJECTED",
+    "Nieprawidłowy poziom uprawnień": "PROJECT_PERMISSION_LEVEL_INVALID",
+    "Nieprawidłowy status": "CALL_ANALYSIS_STATUS_INVALID",
+    "Nieprawidłowy token — ip-pbx.eu odrzucił autoryzację.": "PBX_TOKEN_REJECTED",
+    "Nieznana akcja": "CALL_ANALYSIS_ACTION_UNKNOWN",
+    "Nieznana rola projektowa": "PROJECT_ROLE_UNKNOWN",
+    "Nieznane pole": "PROJECT_FIELD_UNKNOWN",
+    "Nieznany autor.": "SEO_AUTHOR_UNKNOWN",
+    "Nieznany priorytet": "PARTNER_PRIORITY_UNKNOWN",
+    "Nieznany screen.": "SEO_SCREEN_UNKNOWN",
+    "Nieznany status w macierzy przejść": "PROJECT_CONFIG_TRANSITION_UNKNOWN_STATUS",
+    "Nieznany słownik": "PROJECT_CONFIG_DICTIONARY_UNKNOWN",
+    "Nieznany typ pola": "FIELD_TYPE_UNKNOWN",
+    "Nieznany typ szablonu. Użyj: leads, partners lub documents": "IMPORT_TEMPLATE_TYPE_UNKNOWN",
+    "Nieznany typ. Użyj: leads, partners lub documents": "IMPORT_TYPE_UNKNOWN",
+    "Nikt nie spełnia warunków — nie ma do kogo wysłać": "CAMPAIGN_NO_RECIPIENTS",
+    "No access to KSeF invoices": "KSEF_INVOICES_ACCESS_DENIED",
+    "No contact fields to update": "PROSPECT_NO_CONTACT_FIELDS",
+    "No fields to update": "DOC_NO_FIELDS_TO_UPDATE",
+    "No file attached": "ATTACHMENT_NO_FILE",
+    "No file uploaded": "ATTACHMENT_FILE_MISSING",
+    "No settings provided": "SETTINGS_NONE_PROVIDED",
+    "No token provided": "AUTH_TOKEN_MISSING",
+    "Nowa kolejność musi zawierać dokładnie wszystkie etapy lejka, każdy raz.": "STAGE_REORDER_INVALID_LIST",
+    "Numer grupy wypisów (asm_group_id) musi być liczbą całkowitą": "SENDGRID_ASM_GROUP_ID_INVALID",
+    "Okno nieobecności nie może w całości leżeć w przeszłości.": "SUBSTITUTION_WINDOW_IN_PAST",
+    "Only a partner in 'onboarding' status can be withdrawn from onboarding.": "PARTNER_ONBOARDING_WITHDRAW_WRONG_STATUS",
+    "Only a sales manager or an admin can withdraw a partner from onboarding.": "PARTNER_ONBOARDING_WITHDRAW_FORBIDDEN",
+    "Only admin can assign sales_manager role": "USER_SALES_MANAGER_ADMIN_ONLY",
+    "PBX call lookup failed": "PBX_CALL_LOOKUP_FAILED",
+    "PBX not configured": "PBX_NOT_CONFIGURED",
+    "Partner już istnieje dla tego leada": "LEAD_PARTNER_ALREADY_EXISTS",
+    "Partner nie znaleziony": "PARTNER_NOT_FOUND",
+    "Partner not found": "PARTNER_NOT_FOUND_2",
+    "Password must be at least 8 characters": "USER_PASSWORD_TOO_SHORT",
+    "Plik CSV jest pusty": "CALL_ANALYSIS_CSV_EMPTY",
+    "Plik CSV jest pusty lub nie zawiera wierszy danych.": "PROSPECT_IMPORT_CSV_EMPTY",
+    "Plik CSV jest wymagany (pole: file)": "IMPORT_CSV_FILE_REQUIRED",
+    "Plik jest pusty": "CAMPAIGN_FILE_EMPTY",
+    "Plik jest za duży. Maksymalny rozmiar to 50 MB.": "UPLOAD_FILE_TOO_LARGE",
+    "Plik ma ponad 20 000 adresów": "CAMPAIGN_FILE_TOO_MANY_ADDRESSES",
+    "Poczta nie jest skonfigurowana dla tej organizacji. Skontaktuj się z administratorem.": "EMAIL_NOT_CONFIGURED",
+    "Podaj adres e-mail do testu": "CAMPAIGN_TEST_EMAIL_REQUIRED",
+    "Podaj klucz API albo wskaż dostawcę.": "AI_KEY_OR_PROVIDER_REQUIRED",
+    "Podaj klucz API tego dostawcy, żeby pobrać listę modeli.": "AI_KEY_REQUIRED_FOR_MODELS",
+    "Podaj klucz API.": "AI_API_KEY_REQUIRED",
+    "Podaj nazwę kampanii": "CAMPAIGN_NAME_REQUIRED",
+    "Podaj poprawny adres nadawcy (from_email)": "SENDGRID_FROM_EMAIL_INVALID",
+    "Pola 'to' i 'subject' są wymagane": "EMAIL_TO_SUBJECT_REQUIRED",
+    "Pola dodatkowe muszą być obiektem id → wartość": "FIELD_CUSTOM_VALUES_INVALID",
+    "Pole 'display_name' jest wymagane": "SETTINGS_DISPLAY_NAME_REQUIRED",
+    "Pole 'name' jest wymagane": "SETTINGS_NAME_REQUIRED",
+    "Pole company jest wymagane": "IMPORT_COMPANY_REQUIRED",
+    "Pole dodano więcej niż raz": "PROJECT_FIELD_DUPLICATE",
+    "Pole name jest wymagane": "IMPORT_NAME_REQUIRED",
+    "Pole nie jest dodane do tego projektu": "PROJECT_TASK_FIELD_NOT_IN_PROJECT",
+    "Pole o tej nazwie już istnieje na tej formatce": "FIELD_NAME_DUPLICATE",
+    "Pole step jest wymagane": "PARTNER_STEP_REQUIRED",
+    "Pole title jest wymagane": "PARTNER_ACTIVITY_TITLE_REQUIRED",
+    "Pole typu lista wymaga co najmniej jednej wartości": "FIELD_LIST_VALUES_EMPTY",
+    "Pole typu lista wymaga listy wartości": "FIELD_LIST_VALUES_REQUIRED",
+    "Pole typu lista wymaga tablicy wartości": "FIELD_LIST_VALUES_NOT_ARRAY",
+    "Pozycja o tej nazwie już istnieje": "PROJECT_CONFIG_ITEM_DUPLICATE",
+    "Project finance is switched off": "PROJECT_FINANCE_DISABLED",
+    "Prospect not found": "PROSPECT_NOT_FOUND_EN",
+    "Prospekt nie znaleziony": "PROSPECT_NOT_FOUND",
+    "Provide amount, or original_amount with original_currency": "PROJECT_FINANCE_AMOUNT_REQUIRED",
+    "Przejście musi prowadzić do innego statusu": "PROJECT_CONFIG_TRANSITION_SAME_STATUS",
+    "Pusta lista zgód": "CONSENT_LIST_EMPTY",
+    "Rekord nie znaleziony": "CALL_ANALYSIS_RECORD_NOT_FOUND",
+    "Rekord nie znaleziony lub aktualnie analizowany": "CALL_ANALYSIS_RECORD_NOT_FOUND_OR_BUSY",
+    "Revenue item not found": "PROJECT_FINANCE_REVENUE_NOT_FOUND",
+    "Role assignment not found": "USER_ROLE_ASSIGNMENT_NOT_FOUND",
+    "Screen jest użyty w artykule — usuń go najpierw z treści.": "SEO_SCREEN_IN_USE",
+    "Search Console nie jest podłączony.": "SEO_SEARCH_CONSOLE_NOT_CONNECTED",
+    "Status wymaga kategorii: todo, in_progress lub done": "PROJECT_CONFIG_STATUS_CATEGORY_REQUIRED",
+    "Super admin access required": "AUTH_SUPER_ADMIN_REQUIRED",
+    "Ta funkcja AI nie jest skonfigurowana.": "AI_FEATURE_NOT_CONFIGURED",
+    "Ta kampania nie została jeszcze wysłana — nie ma wyników": "CAMPAIGN_NOT_SENT_NO_RESULTS",
+    "Ta kampania została już wysłana": "CAMPAIGN_ALREADY_SENT",
+    "Ta osoba ma już zarejestrowaną nieobecność w nakładającym się terminie.": "SUBSTITUTION_OVERLAPPING_ABSENCE",
+    "Tag not found": "TAG_NOT_FOUND",
+    "Task not found": "WORKFLOW_TASK_NOT_FOUND",
+    "Tej osoby nie ma w kontaktach firmy": "CONSENT_CONTACT_NOT_FOUND",
+    "Ten Numer NIP jest już przypisany dla innego rekordu.": "LEAD_TAX_ID_DUPLICATE",
+    "Ten tenant nie ma etapu archiwum.": "LEAD_NO_ARCHIVE_STAGE",
+    "Ten tydzień jest już zablokowany i trwa publikacja — nie można go edytować.": "SEO_WEEK_LOCKED",
+    "Ten wpis nie jest częścią automatycznego kalendarza.": "SEO_POST_NOT_IN_AUTO_CALENDAR",
+    "Ten wpis został już odwołany.": "SUBSTITUTION_ALREADY_CANCELLED",
+    "Ten wątek należy do innego użytkownika — nie możesz w nim odpowiadać. Wyślij nowego maila ze swojego konta.": "EMAIL_THREAD_OTHER_USER",
+    "Ten wątek należy do konta, które zostało rozłączone — pełna treść jest niedostępna.": "EMAIL_THREAD_ACCOUNT_DISCONNECTED",
+    "Tenant nie jest już dostępny.": "TENANT_INACTIVE",
+    "Tenant not found": "TENANT_NOT_FOUND",
+    "Test pójdzie, gdy ustawienia SendGrid będą kompletne. Brakuje: ": "CAMPAIGN_TEST_SETTINGS_INCOMPLETE",
+    "The KSeF token is required": "KSEF_TOKEN_REQUIRED",
+    "The converted amount must be greater than zero": "PROJECT_FINANCE_CONVERTED_AMOUNT_NOT_POSITIVE",
+    "The cross-project view is for the tenant admin, PMs and controllers": "PROJECT_PORTFOLIO_FORBIDDEN",
+    "The date is required": "PROJECT_FINANCE_DATE_REQUIRED",
+    "The invoice has no positive net amount; provide the amount": "PROJECT_FINANCE_INVOICE_NO_NET_AMOUNT",
+    "The lead linked to this partner no longer exists.": "PARTNER_ONBOARDING_WITHDRAW_LEAD_MISSING",
+    "The per-person summary is for the PM, the tenant admin and the controller": "PROJECT_SUMMARY_FORBIDDEN",
+    "The project currency can be changed only while the project has no cost or revenue items": "PROJECT_FINANCE_CURRENCY_LOCKED",
+    "The task must belong to the same project": "PROJECT_FINANCE_TASK_WRONG_PROJECT",
+    "This company is being processed right now. Try again when it finishes.": "PROSPECT_COMPANY_BEING_PROCESSED",
+    "This partner was not created from a lead, so there is no sales funnel to return it to.": "PARTNER_ONBOARDING_WITHDRAW_NO_SOURCE_LEAD",
+    "To konto nie należy do organizacji pod tym adresem.": "AUTH_ACCOUNT_WRONG_ORGANIZATION",
+    "Token expired": "AUTH_TOKEN_EXPIRED",
+    "Too many requests, please try again later.": "API_RATE_LIMIT_EXCEEDED",
+    "Tooltip nie znaleziony": "SETTINGS_TOOLTIP_NOT_FOUND",
+    "Transcription fetch failed": "PBX_TRANSCRIPTION_FETCH_FAILED",
+    "Transcription not available": "PBX_TRANSCRIPTION_UNAVAILABLE",
+    "Twoje konto ip-pbx.eu nie ma przypisanego numeru bezpośredniego.": "SMS_NO_DIRECT_NUMBER",
+    "Twoje konto ip-pbx.eu nie ma przypisanego rozszerzenia SIP lub token jest nieprawidłowy. Upewnij się, że Twoje konto ip-pbx.eu ma aktywne rozszerzenie SIP.": "PBX_NO_SIP_EXTENSION",
+    "Unauthorized": "UNAUTHORIZED",
+    "Unknown KSeF invoice": "PROJECT_FINANCE_KSEF_INVOICE_UNKNOWN",
+    "Unknown cost category": "PROJECT_FINANCE_CATEGORY_UNKNOWN",
+    "Unknown currency code": "FINANCE_UNKNOWN_CURRENCY",
+    "Unknown invoice document": "PROJECT_FINANCE_INVOICE_DOCUMENT_UNKNOWN",
+    "Unknown or inactive cost category": "PROJECT_FINANCE_CATEGORY_UNKNOWN_OR_INACTIVE",
+    "Unknown or inactive group": "INVOICE_GROUP_UNKNOWN_OR_INACTIVE",
+    "Unknown payment status": "INVOICE_PAYMENT_STATUS_UNKNOWN",
+    "Unsupported locale": "SETTINGS_UNSUPPORTED_LOCALE",
+    "User not found": "USER_NOT_FOUND",
+    "User not found or inactive": "AUTH_USER_NOT_FOUND_OR_INACTIVE",
+    "User with this email already exists": "USER_EMAIL_EXISTS",
+    "Ustawienia SendGrid może zmieniać tylko administrator firmy": "CAMPAIGN_SENDGRID_ADMIN_ONLY",
+    "Uzupełnij wymagane pola.": "SEO_REQUIRED_FIELDS_MISSING",
+    "Validation failed": "VALIDATION_FAILED",
+    "Version not found": "DOC_VERSION_NOT_FOUND",
+    "Visibility grant not found": "USER_VISIBILITY_GRANT_NOT_FOUND",
+    "Wartość listy jest zbyt długa": "FIELD_LIST_VALUE_TOO_LONG",
+    "Wpis musi mieć przypisanego autora przed zatwierdzeniem.": "SEO_POST_AUTHOR_REQUIRED",
+    "Wpis nie czeka na odświeżenie albo propozycja jest już generowana.": "SEO_POST_REFRESH_NOT_PENDING",
+    "Wpis nie czeka na odświeżenie albo propozycja jest właśnie generowana.": "SEO_POST_REFRESH_NOT_PENDING_GENERATING",
+    "Wpis nie jest opublikowany albo już czeka na odświeżenie.": "SEO_POST_REFRESH_NOT_ALLOWED",
+    "Wpis nie jest opublikowany ani zaplanowany.": "SEO_POST_NOT_PUBLISHED_OR_SCHEDULED",
+    "Wpis nie jest w stanie oczekującym na akceptację.": "SEO_POST_NOT_PENDING_APPROVAL",
+    "Wpisz, jak zgoda została pozyskana (np. ustnie na spotkaniu 12.11).": "CONSENT_SOURCE_REQUIRED",
+    "Wskazany zastępca nie jest aktywnym użytkownikiem CRM.": "SUBSTITUTION_SUBSTITUTE_NOT_ACTIVE",
+    "Wybierz dostawcę AI.": "AI_PROVIDER_REQUIRED",
+    "Wybierz kampanie i akcję": "CAMPAIGN_ACTION_REQUIRED",
+    "Wybierz szablon i zapisz szkic": "CAMPAIGN_TEMPLATE_DRAFT_REQUIRED",
+    "Wymagana rola sales_manager lub admin.": "AUTH_SALES_MANAGER_OR_ADMIN_REQUIRED",
+    "Wysyłka już trwa": "CAMPAIGN_SENDING_IN_PROGRESS",
+    "Wysyłka nie jest skonfigurowana. Brakuje w ustawieniach SendGrid: ": "CAMPAIGN_SENDING_NOT_CONFIGURED",
+    "You can add costs only to tasks you are assigned to": "PROJECT_FINANCE_COST_TASK_NOT_ASSIGNED",
+    "Załącznik niedostępny — konto właściciela skrzynki zostało rozłączone.": "EMAIL_ATTACHMENT_OWNER_DISCONNECTED",
+    "Załącznik niedostępny — nieznany właściciel skrzynki.": "EMAIL_ATTACHMENT_OWNER_UNKNOWN",
+    "Załącznik niedostępny.": "EMAIL_ATTACHMENT_UNAVAILABLE",
+    "Zbyt wiele wartości listy": "FIELD_LIST_TOO_MANY_VALUES",
+    "Znacznika tego miejsca nie ma już w treści (usunięty przy edycji?).": "SEO_PLACEHOLDER_MARKER_MISSING",
+    "account_inactive": "AUTH_ACCOUNT_INACTIVE_CODE",
+    "contacts must be array": "LEAD_CONTACTS_MUST_BE_ARRAY",
+    "custom_values musi być obiektem": "PROJECT_TASK_CUSTOM_VALUES_INVALID",
+    "device_id is required (8-128 characters)": "AUTH_DEVICE_ID_REQUIRED_EN",
+    "device_id jest wymagane (8-128 znaków)": "AUTH_DEVICE_ID_REQUIRED",
+    "duplicate_company": "PROSPECT_DUPLICATE_COMPANY",
+    "email i password są wymagane": "AUTH_CREDENTIALS_REQUIRED",
+    "email required": "AUTH_EMAIL_REQUIRED",
+    "no_account": "AUTH_GOOGLE_NO_ACCOUNT",
+    "number and started_at are required": "PBX_NUMBER_STARTED_AT_REQUIRED",
+    "partner_id jest wymagany": "DOC_PARTNER_ID_REQUIRED",
+    "phone is required": "PBX_PHONE_REQUIRED",
+    "phone lookup failed": "PBX_PHONE_LOOKUP_FAILED",
+    "platform musi być android albo ios": "AUTH_PLATFORM_INVALID",
+    "refresh_token required": "AUTH_REFRESH_TOKEN_REQUIRED",
+    "role_not_allowed": "AUTH_ROLE_NOT_ALLOWED",
+    "seed_nip: dokładnie 10 cyfr": "PROSPECT_SEED_NIP_INVALID",
+    "target_stage is required": "PARTNER_TARGET_STAGE_REQUIRED",
+    "tenant_deleted": "AUTH_TENANT_DELETED",
+    "tenant_suspended": "AUTH_TENANT_SUSPENDED",
+    "title jest wymagane": "PARTNER_TITLE_REQUIRED",
+    "token jest wymagany": "AUTH_TOKEN_REQUIRED"
+  },
+  "patterns": [
+    {
+      "pattern": "^\"(.*?)\"\\ nie\\ jest\\ krokiem\\ lejka,\\ a\\ stanem,\\ który\\ aplikacja\\ ustawia\\ sama\\ \\((.*)\\),\\ więc\\ nie\\ da\\ się\\ go\\ usunąć\\.\\ Nazwę\\ możesz\\ zmienić\\.$",
+      "code": "STAGE_SYSTEM_NOT_DELETABLE",
+      "params": [
+        "stage",
+        "reason"
+      ]
+    },
+    {
+      "pattern": "^Kampania\\ ma\\ (.*?)\\ odbiorców,\\ a\\ limit\\ to\\ (.*)\\.\\ Większą\\ wysyłkę\\ uruchamia\\ admin\\ —\\ albo\\ podziel\\ listę\\ na\\ mniejsze\\ kampanie\\.$",
+      "code": "CAMPAIGN_RECIPIENT_LIMIT_ADMIN_ONLY",
+      "params": [
+        "count",
+        "limit"
+      ]
+    },
+    {
+      "pattern": "^Na\\ rok\\ (.*?)\\ zdefiniowano\\ już\\ budżety\\ w\\ typie\\ \"(.*)\"\\.\\ Usuń\\ istniejące\\ przed\\ zmianą\\ typu\\ okresu\\.$",
+      "code": "BUDGET_PERIOD_TYPE_CONFLICT",
+      "params": [
+        "year",
+        "type"
+      ]
+    },
+    {
+      "pattern": "^Kolumna\\ BAZA\\ musi\\ mieć\\ wartość\\ w\\ każdym\\ wierszu\\.\\ Brakuje\\ wartości\\ w\\ wierszach:\\ (.*)$",
+      "code": "PROSPECT_IMPORT_BAZA_VALUE_MISSING",
+      "params": [
+        "rows"
+      ]
+    },
+    {
+      "pattern": "^Uzupełnij\\ albo\\ usuń\\ miejsca\\ do\\ uzupełnienia\\ przed\\ zatwierdzeniem\\ \\(pozostało:\\ (.*)\\)\\.$",
+      "code": "SEO_OPEN_PLACEHOLDERS_LEFT",
+      "params": [
+        "count"
+      ]
+    },
+    {
+      "pattern": "^Nie\\ można\\ przenieść\\ leadów\\ na\\ \"(.*)\"\\ —\\ ten\\ stan\\ aplikacja\\ ustawia\\ sama\\.$",
+      "code": "STAGE_SYSTEM_NOT_A_TARGET",
+      "params": [
+        "stage"
+      ]
+    },
+    {
+      "pattern": "^Kampania\\ ma\\ (.*?)\\ odbiorców\\ \\(limit\\ (.*)\\)\\.\\ Potwierdź\\ większą\\ wysyłkę\\.$",
+      "code": "CAMPAIGN_RECIPIENT_LIMIT_CONFIRM",
+      "params": [
+        "count",
+        "limit"
+      ]
+    },
+    {
+      "pattern": "^Brak\\ wymaganej\\ kolumny\\ \"BAZA\"\\ w\\ pliku\\ CSV\\.\\ Znalezione\\ kolumny:\\ (.*)$",
+      "code": "PROSPECT_IMPORT_BAZA_COLUMN_MISSING",
+      "params": [
+        "columns"
+      ]
+    },
+    {
+      "pattern": "^Nie\\ można\\ usunąć\\ grupy\\ —\\ ma\\ (.*?)\\ użytkowników\\ i\\ (.*)\\ dokumentów\\.$",
+      "code": "GROUP_NOT_EMPTY",
+      "params": [
+        "members",
+        "documents"
+      ]
+    },
+    {
+      "pattern": "^Rozłączanie\\ własnego\\ konta\\ nie\\ jest\\ jeszcze\\ dostępne\\ dla\\ (.*)\\.$",
+      "code": "EMAIL_OWN_ACCOUNT_DISCONNECT_UNAVAILABLE",
+      "params": [
+        "provider"
+      ]
+    },
+    {
+      "pattern": "^Nie\\ udało\\ się\\ połączyć\\ z\\ dostawcą\\ AI\\ \\(model\\ \"(.*?)\"\\):\\ (.*)$",
+      "code": "AI_PROVIDER_MODEL_CONNECTION_FAILED",
+      "params": [
+        "model",
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Łączenie\\ własnego\\ konta\\ nie\\ jest\\ jeszcze\\ dostępne\\ dla\\ (.*)\\.$",
+      "code": "EMAIL_OWN_ACCOUNT_CONNECT_UNAVAILABLE",
+      "params": [
+        "provider"
+      ]
+    },
+    {
+      "pattern": "^Niedozwolone\\ przejście:\\ \"(.*?)\"\\ →\\ \"(.*?)\"\\.\\ Dozwolone:\\ (.*)\\.$",
+      "code": "LEAD_STAGE_TRANSITION_NOT_ALLOWED",
+      "params": [
+        "from",
+        "to",
+        "allowed"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ oczekiwano\\ waluty\\ w\\ formacie\\ ISO\\ \\(np\\.\\ PLN\\)$",
+      "code": "FIELD_CURRENCY_EXPECTED",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Brak\\ kolumny\\ \"nip\"\\ w\\ pliku\\ CSV\\.\\ Znalezione\\ kolumny:\\ (.*)$",
+      "code": "PROSPECT_IMPORT_NIP_COLUMN_MISSING",
+      "params": [
+        "columns"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ \"(.*?)\"\\ ma\\ wypelnione\\ wartosci\\ w\\ (.*)\\ rekordach\\.\\ $",
+      "code": "FIELD_IN_USE",
+      "params": [
+        "name",
+        "count"
+      ]
+    },
+    {
+      "pattern": "^Dostawca\\ odrzucił\\ konfigurację\\ dla\\ modelu\\ \"(.*?)\":\\ (.*)$",
+      "code": "AI_PROVIDER_MODEL_CONFIG_REJECTED",
+      "params": [
+        "model",
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ oczekiwano\\ daty\\ w\\ formacie\\ RRRR\\-MM\\-DD$",
+      "code": "FIELD_DATE_EXPECTED",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Brak\\ modelu\\ dla\\ funkcji\\ „(.*?)\"\\ u\\ dostawcy\\ (.*)\\.$",
+      "code": "AI_MODEL_MISSING_FOR_PURPOSE",
+      "params": [
+        "purpose",
+        "provider"
+      ]
+    },
+    {
+      "pattern": "^No\\ NBP\\ exchange\\ rate\\ available\\ for\\ (.*?)\\ on\\ (.*)$",
+      "code": "EXCHANGE_RATE_UNAVAILABLE",
+      "params": [
+        "currency",
+        "date"
+      ]
+    },
+    {
+      "pattern": "^Nie\\ udało\\ się\\ pobrać\\ pliku\\ z\\ Google\\ Drive:\\ (.*)$",
+      "code": "GMAIL_DRIVE_FILE_FETCH_FAILED",
+      "params": [
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Nieznany\\ typ\\ dokumentu:\\ (.*?)\\.\\ Dostępne:\\ (.*)$",
+      "code": "IMPORT_UNKNOWN_DOC_TYPE",
+      "params": [
+        "value",
+        "allowed"
+      ]
+    },
+    {
+      "pattern": "^Dostawca\\ (.*?)\\ nie\\ obsługuje\\ funkcji\\ „(.*)\"\\.$",
+      "code": "AI_PROVIDER_PURPOSE_UNSUPPORTED",
+      "params": [
+        "provider",
+        "purpose"
+      ]
+    },
+    {
+      "pattern": "^Unknown\\ lead\\ stage\\ \"(.*?)\"\\.\\ Allowed:\\ (.*)\\.$",
+      "code": "LEAD_STAGE_UNKNOWN_ALLOWED",
+      "params": [
+        "stage",
+        "allowed"
+      ]
+    },
+    {
+      "pattern": "^Osiągnięto\\ dzienny\\ limit\\ artykułów\\ \\((.*)\\)\\.$",
+      "code": "SEO_DAILY_ARTICLE_LIMIT",
+      "params": [
+        "limit"
+      ]
+    },
+    {
+      "pattern": "^Nie\\ udało\\ się\\ połączyć\\ z\\ dostawcą\\ AI:\\ (.*)$",
+      "code": "AI_PROVIDER_CONNECTION_FAILED",
+      "params": [
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Konto\\ u\\ dostawcy\\ AI\\ nie\\ ma\\ środków:\\ (.*)$",
+      "code": "AI_PROVIDER_NO_CREDIT",
+      "params": [
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Nieznany\\ typ\\ GDPR:\\ (.*?)\\.\\ Dostępne:\\ (.*)$",
+      "code": "IMPORT_UNKNOWN_GDPR_TYPE",
+      "params": [
+        "value",
+        "allowed"
+      ]
+    },
+    {
+      "pattern": "^Plik\\ zawiera\\ (.*?)\\ wierszy\\.\\ Limit:\\ (.*)$",
+      "code": "IMPORT_ROW_LIMIT_EXCEEDED",
+      "params": [
+        "count",
+        "limit"
+      ]
+    },
+    {
+      "pattern": "^Maksymalna\\ liczba\\ etapów\\ lejka\\ to\\ (.*)\\.$",
+      "code": "STAGE_LIMIT_REACHED",
+      "params": [
+        "limit"
+      ]
+    },
+    {
+      "pattern": "^Nie\\ udało\\ się\\ pobrać\\ listy\\ modeli:\\ (.*)$",
+      "code": "AI_MODEL_LIST_FAILED",
+      "params": [
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Nieznany\\ status:\\ (.*?)\\.\\ Dostępne:\\ (.*)$",
+      "code": "IMPORT_UNKNOWN_DOC_STATUS",
+      "params": [
+        "value",
+        "allowed"
+      ]
+    },
+    {
+      "pattern": "^Hold\\ dostępny\\ tylko\\ dla\\ etapów:\\ (.*)\\.$",
+      "code": "LEAD_HOLD_STAGES_ONLY",
+      "params": [
+        "stages"
+      ]
+    },
+    {
+      "pattern": "^Grupa\\ o\\ nazwie\\ '(.*)'\\ już\\ istnieje$",
+      "code": "GROUP_NAME_TAKEN",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ tekst\\ jest\\ zbyt\\ długi$",
+      "code": "FIELD_TEXT_TOO_LONG",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ wartość\\ spoza\\ listy$",
+      "code": "FIELD_VALUE_NOT_IN_LIST",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ nieobsługiwany\\ typ$",
+      "code": "FIELD_TYPE_UNSUPPORTED",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ oczekiwano\\ liczby$",
+      "code": "FIELD_NUMBER_EXPECTED",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Nieznany\\ etap\\ leada:\\ \"(.*)\"\\.$",
+      "code": "LEAD_STAGE_UNKNOWN",
+      "params": [
+        "stage"
+      ]
+    },
+    {
+      "pattern": "^Pole\\ „(.*)\":\\ oczekiwano\\ kwoty$",
+      "code": "FIELD_AMOUNT_EXPECTED",
+      "params": [
+        "name"
+      ]
+    },
+    {
+      "pattern": "^Dostawca\\ odrzucił\\ klucz:\\ (.*)$",
+      "code": "AI_PROVIDER_KEY_REJECTED",
+      "params": [
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Błąd\\ parsowania\\ CSV:\\ (.*)$",
+      "code": "IMPORT_CSV_PARSE_FAILED",
+      "params": [
+        "detail"
+      ]
+    },
+    {
+      "pattern": "^Nieznany\\ etap:\\ (.*)$",
+      "code": "IMPORT_UNKNOWN_STAGE",
+      "params": [
+        "stage"
+      ]
+    }
+  ],
+  "unlisted": [
+    "Brak konfiguracji ta_form_configs w App Settings.",
+    "Dev login not available on this domain",
+    "Drive Picker nie jest skonfigurowany (brak GOOGLE_API_KEY)",
+    "GOOGLE_PUBSUB_TOPIC nie jest skonfigurowany",
+    "Google sign-in is not configured.",
+    "Invalid API key",
+    "Invalid signature",
+    "Maksymalnie 500 transakcji w jednej partii",
+    "Missing X-CRM-API-Key header",
+    "Signature verification not configured for this number",
+    "Transakcja nie znaleziona",
+    "Verification failed",
+    "Wymagana tablica transakcji",
+    "no_nip"
+  ]
+}

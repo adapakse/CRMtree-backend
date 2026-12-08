@@ -14,6 +14,7 @@
 // GET   /:taskId/messages  — chat thread of the task
 // POST  /:taskId/messages
 // PUT   /:taskId/messages/read — the caller has read the chat of the task
+// POST  /:taskId/review   — the PM accepts a task waiting for review or returns it
 //
 // Permission rules live in projectTaskService.
 
@@ -33,6 +34,7 @@ const projectFinanceService = require('../services/projectFinanceService');
 const projectTaskListService = require('../services/projectTaskListService');
 const projectDeadlineService = require('../services/projectDeadlineService');
 const projectDeadlineNotificationService = require('../services/projectDeadlineNotificationService');
+const { errorBody } = require('../utils/httpError');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isAnyUUID = (field) => field.matches(UUID_RE).withMessage('Invalid UUID');
@@ -48,7 +50,7 @@ const actorOf = (req) => ({
 });
 
 function sendServiceError(err, res, next) {
-  if (err.status) return res.status(err.status).json({ error: err.message });
+  if (err.status) return res.status(err.status).json(errorBody(err));
   return next(err);
 }
 
@@ -164,7 +166,7 @@ router.get('/:taskId', [isAnyUUID(param('taskId'))], validate, async (req, res, 
     const task = await projectTaskService.getTask({
       tenantId: req.tenantId, project: req.project, taskId: req.params.taskId, actor: actorOf(req),
     });
-    if (!task) return res.status(404).json({ error: 'Nie znaleziono zadania' });
+    if (!task) return res.status(404).json({ error: 'Nie znaleziono zadania', code: 'TASK_NOT_FOUND' });
     res.json(task);
   } catch (err) { next(err); }
 });
@@ -210,12 +212,53 @@ router.patch(
   },
 );
 
+router.post(
+  '/:taskId/review',
+  [
+    isAnyUUID(param('taskId')),
+    body('decision').isIn(['accept', 'return']),
+    body('comment').optional({ nullable: true }).isString().isLength({ max: 4000 }),
+  ],
+  validate,
+  requireOpenProject,
+  async (req, res, next) => {
+    try {
+      const wasDelayed = await readIsProjectDelayed(req);
+      const { task, before, after, comment } = await projectTaskService.reviewTask({
+        tenantId: req.tenantId, project: req.project, actor: actorOf(req),
+        taskId: req.params.taskId, decision: req.body.decision, comment: req.body.comment,
+      });
+      const isReturn = req.body.decision === 'return';
+      await logTaskEvent(req, 'project_task_updated', task, {
+        beforeState: before,
+        afterState: after,
+        metadata: { review_decision: isReturn ? 'returned' : 'accepted', ...(comment ? { review_comment: comment } : {}) },
+      });
+      if (isReturn) {
+        // The comment goes into the task's chat: the assignees get it as an
+        // unread message and a push, like anything else written there.
+        const message = await projectMessageService.postMessage({
+          tenantId: req.tenantId, projectId: req.project.id, taskId: task.id,
+          author: req.user, body: comment, kind: 'review_return',
+        });
+        projectMessageService.notifyNewMessage({
+          tenantId: req.tenantId, project: req.project, task, author: req.user, message,
+        });
+      }
+      await projectDeadlineNotificationService.notifyIfProjectBecameDelayed({ project: req.project, wasDelayed });
+      res.json(await projectTaskService.getTask({
+        tenantId: req.tenantId, project: req.project, taskId: task.id, actor: actorOf(req),
+      }));
+    } catch (err) { sendServiceError(err, res, next); }
+  },
+);
+
 router.get('/:taskId/history', [isAnyUUID(param('taskId'))], validate, async (req, res, next) => {
   try {
     const task = await projectTaskService.getTask({
       tenantId: req.tenantId, project: req.project, taskId: req.params.taskId, actor: actorOf(req),
     });
-    if (!task) return res.status(404).json({ error: 'Nie znaleziono zadania' });
+    if (!task) return res.status(404).json({ error: 'Nie znaleziono zadania', code: 'TASK_NOT_FOUND' });
     res.json(await projectTaskService.listTaskHistory({ tenantId: req.tenantId, taskId: task.id }));
   } catch (err) { next(err); }
 });
@@ -226,7 +269,7 @@ async function loadVisibleTask(req, res, next) {
     const task = await projectTaskService.getTask({
       tenantId: req.tenantId, project: req.project, taskId: req.params.taskId, actor: actorOf(req),
     });
-    if (!task) return res.status(404).json({ error: 'Nie znaleziono zadania' });
+    if (!task) return res.status(404).json({ error: 'Nie znaleziono zadania', code: 'TASK_NOT_FOUND' });
     req.task = task;
     next();
   } catch (err) { next(err); }
@@ -234,7 +277,9 @@ async function loadVisibleTask(req, res, next) {
 
 router.get('/:taskId/messages', [isAnyUUID(param('taskId'))], validate, loadVisibleTask, async (req, res, next) => {
   try {
-    res.json(await projectMessageService.listMessages({ projectId: req.project.id, taskId: req.task.id }));
+    res.json(await projectMessageService.listMessages({
+      projectId: req.project.id, taskId: req.task.id, includesHistory: req.canManageProject === true,
+    }));
   } catch (err) { next(err); }
 });
 

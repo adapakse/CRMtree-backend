@@ -26,7 +26,10 @@
 // GET    /api/projects/:id/messages              — general project chat
 // POST   /api/projects/:id/messages
 // PUT    /api/projects/:id/messages/read         — the caller has read the general chat
+// PATCH  /api/projects/:id/messages/:messageId   — the author corrects an own message (either chat)
+// DELETE /api/projects/:id/messages/:messageId   — the author takes an own message back
 // GET    /api/projects/unread-messages           — the caller's unread chat messages
+// GET    /api/projects/ranking                   — the team ranking for a period
 
 const router = require('express').Router();
 const { body, param, query } = require('express-validator');
@@ -41,12 +44,14 @@ const {
 const projectConfigService = require('../services/projectConfigService');
 const projectService = require('../services/projectService');
 const projectMessageService = require('../services/projectMessageService');
+const projectPerformanceService = require('../services/projectPerformanceService');
 const projectCrmLinkService = require('../services/projectCrmLinkService');
 const projectFinanceService = require('../services/projectFinanceService');
 const projectDeadlineService = require('../services/projectDeadlineService');
 const projectDeadlineNotificationService = require('../services/projectDeadlineNotificationService');
 const projectPortfolioService = require('../services/projectPortfolioService');
 const projectTaskListService = require('../services/projectTaskListService');
+const { errorBody } = require('../utils/httpError');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isAnyUUID = (field) => field.matches(UUID_RE).withMessage('Invalid UUID');
@@ -55,7 +60,7 @@ const isDateOnly = (field) => field.isISO8601({ strict: true }).isLength({ min: 
 router.use(requireAuth, injectAuditContext, requireFeature('projects'));
 
 function sendServiceError(err, res, next) {
-  if (err.status) return res.status(err.status).json({ error: err.message });
+  if (err.status) return res.status(err.status).json(errorBody(err));
   return next(err);
 }
 
@@ -82,6 +87,26 @@ router.get('/config', async (req, res, next) => {
     res.json({ ...config, has_cross_project_view: hasCrossProjectView });
   } catch (err) { next(err); }
 });
+
+// The team ranking: completed tasks, punctuality, overdue tasks and returns
+// for revision per person. Rules: projectPerformanceService.
+router.get(
+  '/ranking',
+  [
+    query('from').isISO8601({ strict: true }).isLength({ min: 10, max: 10 }),
+    query('to').isISO8601({ strict: true }).isLength({ min: 10, max: 10 }),
+    isAnyUUID(query('project_id')).optional(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      res.json(await projectPerformanceService.getRanking({
+        tenantId: req.tenantId, user: req.user,
+        from: req.query.from, to: req.query.to, projectId: req.query.project_id || null,
+      }));
+    } catch (err) { sendServiceError(err, res, next); }
+  },
+);
 
 router.get('/unread-messages', async (req, res, next) => {
   try {
@@ -173,7 +198,7 @@ router.post(
   async (req, res, next) => {
     try {
       if (!req.user.is_admin && !req.user.can_create_projects) {
-        return res.status(403).json({ error: 'Brak uprawnienia do zakładania projektów' });
+        return res.status(403).json({ error: 'Brak uprawnienia do zakładania projektów', code: 'PROJECT_CREATE_FORBIDDEN' });
       }
       const project = await projectService.createProject({
         tenantId: req.tenantId,
@@ -381,7 +406,7 @@ router.put(
 // Linking needs CRM access: the PM picks a lead or partner they can see in the CRM.
 function requireCrmAccess(req, res, next) {
   if (req.user.is_admin || req.user.crm_role) return next();
-  return res.status(403).json({ error: 'Powiązanie z leadem lub partnerem wymaga dostępu do CRM' });
+  return res.status(403).json({ error: 'Powiązanie z leadem lub partnerem wymaga dostępu do CRM', code: 'PROJECT_LINK_NEEDS_CRM' });
 }
 
 router.put(
@@ -413,7 +438,9 @@ router.put(
 
 router.get('/:id/messages', [projectId], validate, loadProject, async (req, res, next) => {
   try {
-    res.json(await projectMessageService.listMessages({ projectId: req.project.id }));
+    res.json(await projectMessageService.listMessages({
+      projectId: req.project.id, includesHistory: req.canManageProject === true,
+    }));
   } catch (err) { next(err); }
 });
 
@@ -432,6 +459,37 @@ router.post(
         tenantId: req.tenantId, project: req.project, author: req.user, message,
       });
     } catch (err) { next(err); }
+  },
+);
+
+// One pair of routes for both chats: only the author may use them, and the
+// author has by definition seen the thread the message is in.
+router.patch(
+  '/:id/messages/:messageId',
+  [projectId, isAnyUUID(param('messageId')), body('body').isString().trim().notEmpty().isLength({ max: 4000 })],
+  validate,
+  loadProject, requireOpenProject,
+  async (req, res, next) => {
+    try {
+      res.json(await projectMessageService.editMessage({
+        projectId: req.project.id, messageId: req.params.messageId, userId: req.user.id, body: req.body.body,
+      }));
+    } catch (err) { sendServiceError(err, res, next); }
+  },
+);
+
+router.delete(
+  '/:id/messages/:messageId',
+  [projectId, isAnyUUID(param('messageId'))],
+  validate,
+  loadProject, requireOpenProject,
+  async (req, res, next) => {
+    try {
+      await projectMessageService.deleteMessage({
+        tenantId: req.tenantId, projectId: req.project.id, messageId: req.params.messageId, userId: req.user.id,
+      });
+      res.status(204).end();
+    } catch (err) { sendServiceError(err, res, next); }
   },
 );
 

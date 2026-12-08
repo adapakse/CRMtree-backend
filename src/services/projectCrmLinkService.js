@@ -13,14 +13,9 @@ const db = require('../config/database');
 const projectConfigService = require('./projectConfigService');
 const projectFinanceService = require('./projectFinanceService');
 const projectDeadlineService = require('./projectDeadlineService');
+const { httpError } = require('../utils/httpError');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
 
 async function findLeadInScope({ tenantId, leadId, crmScopeUserIds }) {
   const { rows: [lead] } = await db.query(
@@ -47,17 +42,17 @@ async function findPartner({ tenantId, partnerRef }) {
 }
 
 async function setCrmLink({ tenantId, projectId, leadId, partnerRef, crmScopeUserIds }) {
-  if (leadId && partnerRef) throw httpError(400, 'Projekt można powiązać z leadem albo z partnerem, nie z oboma');
+  if (leadId && partnerRef) throw httpError(400, 'Projekt można powiązać z leadem albo z partnerem, nie z oboma', 'PROJECT_LINK_BOTH');
 
   let nextLeadId = null;
   let nextPartnerId = null;
   if (leadId) {
     const lead = await findLeadInScope({ tenantId, leadId, crmScopeUserIds });
-    if (!lead) throw httpError(400, 'Nie znaleziono leada lub nie masz do niego dostępu');
+    if (!lead) throw httpError(400, 'Nie znaleziono leada lub nie masz do niego dostępu', 'PROJECT_LINK_LEAD_NOT_FOUND');
     nextLeadId = lead.id;
   } else if (partnerRef) {
     const partner = await findPartner({ tenantId, partnerRef });
-    if (!partner) throw httpError(400, 'Nie znaleziono partnera — otwórz najpierw jego kartę w CRM');
+    if (!partner) throw httpError(400, 'Nie znaleziono partnera — otwórz najpierw jego kartę w CRM', 'PROJECT_LINK_PARTNER_NOT_FOUND');
     nextPartnerId = partner.id;
   }
 

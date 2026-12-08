@@ -890,10 +890,60 @@ backend:
   urządzenia — do potwierdzenia przy pierwszym teście na iOS.**
 - Kod: `projectMessageService.js`; testy: `project-tasks.test.js` (grupa `chat`), `push.test.js`.
 
+### Czat — poprawianie i usuwanie własnych wiadomości (wymaganie Prismy, 2026-11-27)
+
+- **Tylko przez 24 godziny od wysłania** (`CHANGE_WINDOW_HOURS` w `projectMessageService.js`; potem
+  `CHAT_MESSAGE_TOO_OLD`, 409) — decyzja Kacpra z 2026-11-27: dość, by poprawić pomyłkę, za mało, by
+  po tygodniu zmienić ustalenie. Bez ustawienia dla admina.
+- **Poprzednia treść poprawionej wiadomości zostaje** w `project_message_versions` (migracja 0346).
+  Lista wiadomości oddaje ją jako `previous_versions` wyłącznie PM-owi i adminowi tenanta; treści
+  usuniętej wiadomości nie dostaje nikt.
+- Tylko autor, tylko w otwartym projekcie: `PATCH` / `DELETE /api/projects/:id/messages/:messageId`
+  (jedna para tras dla czatu projektu i czatów zadań). Poprawiona wiadomość ma `edited_at`.
+- Usunięcie jest miękkie (`project_messages.deleted_at`, migracja 0345): wiersz zostaje, żeby wątek
+  zachował kolejność, API zwraca go z pustym `body` i `is_deleted: true`, a liczniki nieprzeczytanych
+  go pomijają (iPhone’y odbiorców dostają poprawioną liczbę na ikonie).
+- Komentarza zwrotu zadania (`kind = 'review_return'`) nie da się zmienić ani usunąć — to zapis decyzji.
+
+### Akceptacja zadania przez PM-a (wymaganie Prismy, 2026-11-27)
+
+- **Dwa kroki:** osoba przypisana przenosi zadanie do statusu oznaczonego `is_review`
+  (`project_task_statuses.is_review`, migracja 0344; domyślnie „Do weryfikacji”), a PM albo admin
+  tenanta decyduje: `POST /api/projects/:id/tasks/:taskId/review` z `decision: accept | return`.
+- **Akceptacja** przenosi zadanie do pierwszego aktywnego statusu kategorii `done`. **Zwrot wymaga
+  komentarza**, przenosi zadanie do pierwszego aktywnego statusu `in_progress`, który nie jest
+  statusem akceptacji, i zapisuje komentarz jako wiadomość w czacie zadania
+  (`project_messages.kind = 'review_return'`) — przypisani dostają ją jako nieprzeczytaną i jako push.
+- Każda decyzja ląduje w `project_task_reviews` (do rankingu: liczba zwrotów) i w historii zadania
+  (`review_decision`, `review_comment`). Zadanie niesie `is_in_review`, `return_count`, a pojedyncze
+  także `last_return` i `permissions.can_review`.
+- Który status czeka na akceptację, wskazuje admin tenanta (`PATCH …/dictionaries/statuses/:id`
+  z `is_review`). PM nadal może ustawić dowolny status ręcznie — to też jest jego decyzja.
+- Testy: `project-tasks.test.js`, grupa `review by the PM`.
+
+### Ranking zespołu (wymaganie Prismy, 2026-11-27)
+
+`GET /api/projects/ranking?from=&to=[&project_id=]` — na osobę, za okres: zadania zakończone
+(`completed_at` w okresie), % z nich zakończonych w terminie **z godziną** (bez godziny koniec dnia,
+`Europe/Warsaw`; zadania bez terminu poza mianownikiem), zadania po terminie teraz i liczba zwrotów
+do poprawy. Zakres: projekty, których pytający jest członkiem (admin tenanta — wszystkie). **Widzi
+go cały zespół, z nazwiskami — tak chciał klient**; konta zewnętrzne nie widzą rankingu i w nim nie
+występują. Reguły: nagłówek `projectPerformanceService.js`. Terminowość w pozostałych widokach
+(„po terminie”, „zagrożone”) dalej liczy się po samej dacie — tego ranking nie zmienia.
+Termin, który minął już w chwili założenia zadania, ranking traktuje jak brak terminu (nie obniża
+terminowości i nie jest „po terminie”) — nikt nie mógł go dotrzymać; tak liczy też Bitrix24.
+Tylko web. Testy: `project-tasks.test.js`, grupa `team ranking`.
+
+Ta sama odpowiedź niesie obraz okresu wokół rankingu (dashboard z propozycji dla Prismy): `summary`
+(zakończone w terminie i po terminie ze średnim spóźnieniem, przesunięte terminy z uzasadnieniem i bez,
+zaległe i otwarte teraz, zagrożone wg progu tenanta, a pierwsze trzy także dla okresu tej samej długości
+tuż wcześniej), `weeks` (5 ostatnich tygodni), `project_rows` (postęp, terminowość, przesunięcia,
+zaległe, opóźnienie) i `deadline_moves` (20 ostatnich przesunięć z `audit_logs`: kto, z kiedy na kiedy,
+dlaczego). Przesunięcie = zmiana terminu, który już istniał; pierwsze ustawienie się nie liczy.
+
 ### Poza zakresem
 
-Załączniki, zależności między zadaniami, edycja i usuwanie
-wiadomości czatu. W finansach: VAT, wiele walut w jednym projekcie. W KSeF: faktury korygujące,
+Załączniki, zależności między zadaniami. W finansach: VAT, wiele walut w jednym projekcie. W KSeF: faktury korygujące,
 faktury sprzedaży jako przychód, integracja z płatnościami.
 
 ---
@@ -988,6 +1038,31 @@ po angielsku; starsze moduły mają jeszcze ok. 840 polskich komunikatów w pona
 Ich zamiana na angielskie to osobna, szeroka zmiana — uzgodnij termin z Adamem (inne sesje
 pracują w tych samych plikach) i popraw razem z nią testy, które sprawdzają polskie brzmienie.
 Frontend nie powinien pokazywać komunikatu API wprost tam, gdzie może dać własny, przetłumaczony.
+
+### Kody błędów — tak komunikat trafia do użytkownika w jego języku (2026-11-27)
+
+Komunikatów API nadal nie tłumaczymy, ale błąd, na który użytkownik może realnie trafić, niesie
+obok komunikatu stały `code` (i `params`, gdy tekst potrzebuje wartości, np. nazwy pola):
+`{ "error": "Projekt jest zamknięty", "code": "PROJECT_CLOSED" }`. Web i aplikacja mobilna mają
+dla każdego kodu własny tekst w 10 językach (`apiErrors.<CODE>` w zakresie `common` frontu,
+`apiError…` w ARB aplikacji) i pokazują go zamiast komunikatu serwera. Bez kodu web i aplikacja
+pokazują w języku innym niż polski ogólny tekst wg statusu HTTP.
+
+- Helper: `src/utils/httpError.js` — `httpError(status, message, code, params)` i `errorBody(err)`.
+- Kody mają dziś Projekty (projekt, członkowie, zadania, powiązanie z CRM) oraz logowanie
+  i zmiana hasła. **Nowy błąd widoczny dla użytkownika = nowy kod + tekst w webie i w aplikacji.**
+- Kodu raz wydanego nie zmieniaj — czytają go wydane wersje aplikacji mobilnej.
+- **Starsze moduły dostają kod centralnie** (audyt z 2026-11-27): `src/config/errorCodes.json` to
+  katalog „komunikat → kod” (ok. 330 pozycji), a `middleware/error-code.js` dokleja kod do każdej
+  odpowiedzi z błędem, która go nie ma. Plików tras i serwisów nie trzeba przy tym ruszać. Wpis
+  kończący się na `: ` pasuje do komunikatu z doklejonym szczegółem („Błąd wysyłki emaila: …”).
+  `unlisted` to komunikaty, których żaden użytkownik nie zobaczy (webhooki, integracja po kluczu API).
+- `npm run errors:check` wypisuje komunikaty z kodu, których katalog nie zna. To raport, nie bramka.
+- **Zmiana brzmienia komunikatu w kodzie = poprawka klucza w katalogu**, inaczej kod po cichu znika.
+- **Komunikaty składane z wartości** („Plik zawiera 1200 wierszy. Limit: 1000”) katalog rozpoznaje po
+  stałym brzmieniu (`patterns`: wyrażenie regularne → kod + nazwy wartości) i oddaje wartości jako
+  `params`; klient wstawia je do własnego tekstu. Wartości idą tak, jak je podał serwer.
+- Bez kodu zostają: panel superadmina, strony publiczne, kilka błędów wewnętrznych (HTCD, crawler).
 
 ### Co jest nadal po polsku
 

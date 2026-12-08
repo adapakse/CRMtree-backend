@@ -524,7 +524,7 @@ router.post('/login', loginLimitByIp, loginLimitByEmail, injectAuditContext, asy
     // scope by and keeps the old (still ambiguous) behavior.
     const hostTenantId = await resolveHostTenantId(req);
     if (hostTenantId === null) {
-      return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+      return res.status(401).json({ error: 'Nieprawidłowy email lub hasło', code: 'INVALID_CREDENTIALS' });
     }
     const params = [email.trim()];
     let tenantFilter = '';
@@ -542,16 +542,16 @@ router.post('/login', loginLimitByIp, loginLimitByEmail, injectAuditContext, asy
     );
 
     if (!rows.length) {
-      return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+      return res.status(401).json({ error: 'Nieprawidłowy email lub hasło', code: 'INVALID_CREDENTIALS' });
     }
     const user = rows[0];
 
-    if (!user.is_active)      return res.status(401).json({ error: 'Konto jest nieaktywne' });
+    if (!user.is_active)      return res.status(401).json({ error: 'Konto jest nieaktywne', code: 'ACCOUNT_INACTIVE' });
     if (await isTenantDeleted(user.tenant_id)) return res.status(401).json({ error: 'Tenant nie jest już dostępny.' });
-    if (!user.password_hash)  return res.status(401).json({ error: 'To konto używa logowania SSO — zaloguj się przez Google Workspace' });
+    if (!user.password_hash)  return res.status(401).json({ error: 'To konto używa logowania SSO — zaloguj się przez Google Workspace', code: 'ACCOUNT_SSO_ONLY' });
 
     const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+    if (!ok) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło', code: 'INVALID_CREDENTIALS' });
 
     const accessToken              = signAccessToken(user);
     const { token: refreshToken, hash } = signRefreshToken(user);
@@ -610,7 +610,7 @@ router.post('/mobile/login', mobileLoginLimitByIp, mobileLoginLimitByEmail, inje
     // On a tenant subdomain only that tenant counts, like the web login; the
     // app itself always calls the universal host.
     const hostTenantId = await resolveHostTenantId(req);
-    if (hostTenantId === null) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+    if (hostTenantId === null) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło', code: 'INVALID_CREDENTIALS' });
     const params = [email];
     let tenantFilter = '';
     if (hostTenantId !== undefined) {
@@ -633,14 +633,14 @@ router.post('/mobile/login', mobileLoginLimitByIp, mobileLoginLimitByEmail, inje
 
     if (!candidates.length) {
       await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
-      return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+      return res.status(401).json({ error: 'Nieprawidłowy email lub hasło', code: 'INVALID_CREDENTIALS' });
     }
 
     const matched = [];
     for (const account of candidates) {
       if (await bcrypt.compare(password, account.password_hash)) matched.push(account);
     }
-    if (!matched.length) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło' });
+    if (!matched.length) return res.status(401).json({ error: 'Nieprawidłowy email lub hasło', code: 'INVALID_CREDENTIALS' });
 
     const allowed = matched.filter((a) => MOBILE_ROLES.includes(a.crm_role));
     if (!allowed.length) {
@@ -683,7 +683,7 @@ router.post('/change-password', requireAuth, changePasswordLimitByUser, async (r
   try {
     const { current_password, new_password } = req.body;
     if (!new_password || new_password.length < 8) {
-      return res.status(400).json({ error: 'Nowe hasło musi mieć minimum 8 znaków' });
+      return res.status(400).json({ error: 'Nowe hasło musi mieć minimum 8 znaków', code: 'PASSWORD_TOO_SHORT' });
     }
 
     const { rows } = await db.query(
@@ -695,10 +695,10 @@ router.post('/change-password', requireAuth, changePasswordLimitByUser, async (r
     // Jeśli user ma już hasło i nie jest w trybie must_change — wymagaj starego
     if (u.password_hash && !u.must_change_password) {
       if (!current_password) {
-        return res.status(400).json({ error: 'Podaj aktualne hasło' });
+        return res.status(400).json({ error: 'Podaj aktualne hasło', code: 'PASSWORD_CURRENT_REQUIRED' });
       }
       const ok = await bcrypt.compare(current_password, u.password_hash);
-      if (!ok) return res.status(401).json({ error: 'Nieprawidłowe aktualne hasło' });
+      if (!ok) return res.status(401).json({ error: 'Nieprawidłowe aktualne hasło', code: 'PASSWORD_CURRENT_INVALID' });
     }
 
     const newHash = await bcrypt.hash(new_password, 12);
