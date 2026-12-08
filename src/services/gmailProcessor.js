@@ -190,6 +190,24 @@ async function processOneMessage(msg, tenantId, userId, emailAddress) {
   return true;
 }
 
+// Pobiera wiadomość. Jedyny błąd, który wolno pominąć, to 404/410 — wiadomość
+// skasowana w Gmailu między listą a pobraniem, nie ma czego zapisać. Każdy inny
+// błąd (limit zapytań, błąd sieci, wygasły token, baza) leci dalej: punkt
+// odczytu NIE jest przesuwany, powiadomienie wraca do kolejki i mail zostanie
+// pobrany przy ponowieniu (przetwarzanie jest odporne na powtórki).
+async function fetchMessageOrSkip(userId, msgId) {
+  try {
+    return await gmailService.getMessage(userId, msgId);
+  } catch (err) {
+    const status = err?.code ?? err?.status ?? err?.response?.status;
+    if (status === 404 || status === 410) {
+      console.warn(`[GmailProcessor] msg=${msgId} zniknęła z Gmaila (${status}) — pomijam`);
+      return null;
+    }
+    throw err;
+  }
+}
+
 // ── Recovery sync when historyId has expired ───────────────────────────────────
 //
 // Fetches the 50 most recent INBOX messages and processes each through
@@ -203,13 +221,10 @@ async function recoverFromExpiredHistory(tenantId, userId, emailAddress) {
 
   let count = 0;
   for (const msgId of messageIds) {
-    try {
-      const msg = await gmailService.getMessage(userId, msgId);
-      const ok  = await processOneMessage(msg, tenantId, userId, emailAddress);
-      if (ok) count++;
-    } catch (msgErr) {
-      console.warn('[GmailProcessor] Recovery — błąd wiadomości:', msgErr.message);
-    }
+    const msg = await fetchMessageOrSkip(userId, msgId);
+    if (!msg) continue;
+    const ok = await processOneMessage(msg, tenantId, userId, emailAddress);
+    if (ok) count++;
   }
 
   const freshHistoryId = await gmailService.getCurrentHistoryId(userId);
@@ -258,23 +273,26 @@ async function processNotification(emailAddress, historyId) {
     return { recovered: true, recoveredCount: count, historyId: freshHistoryId };
   }
 
-  const newHistoryId = String(Math.max(Number(fetchedHistoryId || 0), Number(historyId || 0)));
+  // Najpierw przetwórz WSZYSTKIE wiadomości, dopiero potem przesuń punkt odczytu.
+  // Wcześniej punkt był zapisywany przed przetwarzaniem, a błąd pojedynczej
+  // wiadomości tylko logowany — taki mail przepadał na stałe.
+  let processed = 0;
+  for (const msgId of messageIds) {
+    const msg = await fetchMessageOrSkip(userId, msgId);
+    if (!msg) continue;
+    const ok = await processOneMessage(msg, tenantId, userId, emailAddress);
+    if (ok) processed++;
+  }
+
+  // Punkt odczytu = koniec historii zwrócony przez Gmaila (po wszystkich
+  // stronach). historyId z powiadomienia to tylko sygnał — może być nowszy niż
+  // to, co faktycznie przeczytaliśmy, więc nie wolno na niego przeskakiwać.
+  const newHistoryId = String(fetchedHistoryId || lastHistoryId);
   await pool.query(
     "UPDATE user_gmail_tokens SET history_id = $1 WHERE user_id = $2",
     [newHistoryId, userId],
   );
-  console.log(`[GmailProcessor] historyId: lastDB=${lastHistoryId} fetched=${fetchedHistoryId} notification=${historyId} → saved=${newHistoryId} messages=${messageIds.length} user=${userId} tenant=${tenantId}`);
-
-  let processed = 0;
-  for (const msgId of messageIds) {
-    try {
-      const msg = await gmailService.getMessage(userId, msgId);
-      const ok  = await processOneMessage(msg, tenantId, userId, emailAddress);
-      if (ok) processed++;
-    } catch (msgErr) {
-      console.error("[GmailProcessor] Message processing error:", msgErr.message);
-    }
-  }
+  console.log(`[GmailProcessor] historyId: lastDB=${lastHistoryId} fetched=${fetchedHistoryId} notification=${historyId} → saved=${newHistoryId} messages=${messageIds.length} processed=${processed} user=${userId} tenant=${tenantId}`);
 
   return { recovered: false, processed };
 }

@@ -73,6 +73,10 @@ const crmSeoRoutes          = require('./routes/crm-seo');
 const crmEmailCampaignsRoutes = require('./routes/crm-email-campaigns');
 const sendgridWebhookRoutes = require('./routes/sendgrid-webhook');
 const crmGoogleAdsRoutes = require('./routes/crm-google-ads');
+const mcpRoutes = require('./routes/mcp');
+const crmMcpRoutes = require('./routes/crm-mcp');
+const oauthRoutes = require('./routes/oauth');
+const oauthMetadataRoutes = require('./routes/oauth-metadata');
 const googleAdsWebhookRoutes = require('./routes/google-ads-webhook');
 
 require('./middleware/auth');
@@ -232,6 +236,10 @@ app.use('/api/crm/documents',    crmDocumentsRoutes);
 app.use('/api/crm/consents',     crmConsentsRoutes);
 app.use('/api/crm/email-campaigns', crmEmailCampaignsRoutes);
 app.use('/api/crm/google-ads', crmGoogleAdsRoutes);
+app.use('/api/crm/mcp',      crmMcpRoutes);
+app.use('/api/mcp',          mcpRoutes);
+app.use('/api/oauth',        oauthRoutes);
+app.use(['/.well-known', '/api/.well-known'], oauthMetadataRoutes);
 app.use('/api/crm/seo',          crmSeoRoutes);
 app.use('/api/crm/prospects-dashboard', crmProspectsDashboardRoutes);
 

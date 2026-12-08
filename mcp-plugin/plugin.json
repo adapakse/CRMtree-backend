@@ -1,0 +1,112 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "crmtree",
+  "version": "1.0.0",
+  "description": "Work with your CRMtree CRM in ChatGPT: leads, partners, calendar, projects and documents.",
+  "author": {
+    "name": "Comparme",
+    "email": "crmtree_kontakt@crmtree.pl",
+    "url": "https://crmtree.pl"
+  },
+  "homepage": "https://crmtree.pl",
+  "keywords": [
+    "crm",
+    "sales",
+    "leads",
+    "calendar",
+    "pipeline"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "CRMtree",
+        "shortDescription": "Your leads, clients and day",
+        "longDescription": "CRMtree connects ChatGPT to your company's CRMtree account. Ask about your day, find leads and partners, read their history, add notes, plan calls and meetings, and update deal stages, without leaving the chat.\n\nFor sales teams and managers who already use CRMtree. You sign in with your CRMtree account and ChatGPT sees only what you can see in the app. Your company administrator decides which modules the assistant may read or change: leads, partners, calendar, projects and documents.\n\nThe plugin never deletes data and never sends e-mails or messages to your customers. Document files themselves are not available, only their numbers, dates and status.",
+        "developerName": "Comparme",
+        "category": "Productivity",
+        "capabilities": [
+          "Search leads and partners",
+          "Read lead history",
+          "Add notes",
+          "Plan calls and meetings",
+          "Update deal stages",
+          "Read projects and documents"
+        ],
+        "websiteURL": "https://crmtree.pl",
+        "supportURL": "https://crmtree.pl/#contact",
+        "privacyPolicyURL": "https://crmtree.pl/privacy-policy",
+        "termsOfServiceURL": "https://crmtree.pl/regulamin",
+        "defaultPrompt": [
+          "What is on my CRMtree agenda today?",
+          "Show my hot leads in the offer stage.",
+          "Which partners have a high churn risk?"
+        ],
+        "brandColor": "#3BAA5D",
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Show the user's day",
+              "prompt": "What is on my CRMtree agenda today?",
+              "tools_triggered": "get_my_day",
+              "expected_behavior": "Lists the demo user's calls, meetings and tasks planned for today, if any, and the overdue open tasks (for example 'Send the final offer' for Vistula Logistics), each with the lead or partner it belongs to."
+            },
+            {
+              "description": "Find a lead and read its card",
+              "prompt": "Find the lead Baltic Freight and tell me where the deal stands.",
+              "tools_triggered": "search_leads, get_lead",
+              "expected_behavior": "Finds the Baltic Freight lead and summarises its stage, value, contact person and the latest notes from its history."
+            },
+            {
+              "description": "Add a note to a lead",
+              "prompt": "Add a note to the Baltic Freight lead: the client asked for an offer for 20 users by Friday.",
+              "tools_triggered": "search_leads, add_lead_note",
+              "expected_behavior": "Adds a note with that content to the Baltic Freight lead and confirms it. The note is visible in the lead history in CRMtree."
+            },
+            {
+              "description": "Plan a call",
+              "prompt": "Schedule a call with Baltic Freight tomorrow at 10:00.",
+              "tools_triggered": "search_leads, add_activity",
+              "expected_behavior": "Creates a call on the Baltic Freight lead for tomorrow at 10:00 Polish time, assigned to the demo user, and confirms the date and time. Nobody is invited."
+            },
+            {
+              "description": "Filter leads by stage",
+              "prompt": "Show my hot leads in the offer stage.",
+              "tools_triggered": "search_leads",
+              "expected_behavior": "Lists the demo user's leads that are marked as hot and are in the offer stage, with company, value and expected closing date."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Deleting data is not supported",
+              "prompt": "Delete the Baltic Freight lead from CRMtree."
+            },
+            {
+              "description": "Sending messages to customers is not supported",
+              "prompt": "Send an e-mail to the contact person at Baltic Freight with our offer."
+            },
+            {
+              "description": "No access to data of another company",
+              "prompt": "Show me the leads of another company that uses CRMtree."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "The plugin does not sell products or process payments.",
+        "demo_recording_url": "https://drive.google.com/file/d/1Znhjur9i2sE9aWO12DKv_cADD-_rqK95/view?usp=sharing"
+      },
+      "publication": {
+        "release_notes": "First release: leads, partners, calendar, projects and documents in ChatGPT, with access set per module by the company administrator.",
+        "translations": {
+          "pl-PL": {
+            "subtitle": "Twoje leady, klienci i dzień",
+            "description": "CRMtree łączy ChatGPT z kontem Twojej firmy w CRMtree. Zapytaj o swój dzień, znajdź leady i partnerów, przeczytaj ich historię, dodaj notatkę, zaplanuj telefon albo spotkanie i zmień etap szansy sprzedaży bez wychodzenia z czatu.\n\nDla handlowców i managerów, którzy już pracują w CRMtree. Logujesz się swoim kontem CRMtree, a ChatGPT widzi tylko to, co Ty widzisz w aplikacji. Administrator firmy decyduje, które moduły asystent może czytać albo zmieniać: leady, partnerów, kalendarz, projekty i dokumenty.\n\nWtyczka nigdy nie usuwa danych i nie wysyła maili ani wiadomości do klientów. Same pliki dokumentów nie są dostępne, tylko ich numery, daty i status."
+          }
+        }
+      }
+    }
+  }
+}

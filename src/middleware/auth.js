@@ -198,6 +198,11 @@ async function requireAuth(req, res, next) {
   const token = authHeader.slice(7);
   try {
     const decoded = jwt.verify(token, config.jwt.secret, { algorithms: ["HS256"] });
+    // Tokens with an audience belong to one narrow use (MCP access tokens for
+    // AI assistants, OAuth consent tickets) and must never open a session.
+    if (decoded.aud !== undefined) {
+      return res.status(401).json({ error: "Invalid token" });
+    }
     const { rows } = await db.query(
       `SELECT id, email, first_name, last_name, display_name,
               is_admin, is_active, crm_role, tenant_id, is_super_admin,
