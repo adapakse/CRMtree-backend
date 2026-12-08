@@ -32,6 +32,7 @@ const audit    = require('../services/auditService');
 const { encrypt, decrypt } = require('../utils/encrypt');
 const { requireAuth, requireSuperAdmin, signAccessToken } = require('../middleware/auth');
 const { validate, injectAuditContext } = require('../middleware/errorHandler');
+const { registerAiConfigRoutes } = require('./ai-config-routes');
 const { EMAIL_PROVIDER_KEYS } = require('../config/email-providers');
 const { getMissingRequiredFields } = require('../config/emailProviderRequiredFields');
 const { clearTrainingModeCache } = require('../utils/trainingMode');
@@ -59,7 +60,7 @@ router.use(requireAuth, requireSuperAdmin, injectAuditContext);
 const ALL_FEATURES = [
   'documents', 'leads', 'sales_reports', 'onboarding',
   'partner_registry', 'dwh_integration', 'performance', 'whatsapp', 'seo_bot', 'prospects', 'pbx', 'call_analysis', 'projects',
-  'email_campaigns',
+  'email_campaigns', 'google_ads_leads', 'mcp',
 ];
 
 // Returns the tenant row (id + any extraColumns) only if it exists and has
@@ -753,6 +754,23 @@ router.post('/:id/users',
   }
 );
 
+// ── /:id/ai — dostawcy AI, klucze i modele wybranego tenanta ──────
+// Te same trasy co admin tenanta ma pod /admin/settings/ai (ai-config-routes.js);
+// tu super admin konfiguruje funkcje AI tenantowi, który nie ma własnego admina.
+async function requireAliveTenant(req, res, next) {
+  try {
+    if (!(await findAliveTenant(req.params.id))) {
+      return res.status(404).json({ error: 'Tenant not found' });
+    }
+    next();
+  } catch (err) { next(err); }
+}
+
+registerAiConfigRoutes(router, '/:id/ai', {
+  guards: [param('id').isUUID(), validate, requireAliveTenant],
+  tenantIdOf: req => req.params.id,
+});
+
 // ── POST /:id/impersonate — JWT as tenant's admin ─────────────────
 router.post('/:id/impersonate',
   [param('id').isUUID()], validate,
@@ -1324,8 +1342,7 @@ router.post('/:id/icp-signals/reorder',
   }
 );
 
-// ── DELETE /:id/icp-signals/:signalId — soft delete (active=false) jeśli
-// sygnał kiedykolwiek został opublikowany, inaczej hard delete ─────────────
+// ── DELETE /:id/icp-signals/:signalId ─────────────────────────────
 router.delete('/:id/icp-signals/:signalId',
   [
     param('id').isUUID(),
@@ -1338,15 +1355,15 @@ router.delete('/:id/icp-signals/:signalId',
         return res.status(404).json({ error: 'Tenant not found' });
       }
 
-      const { softDeleted, configRevision, published, version } = await tenantIcpConfigService.deleteSignal(
+      const { configRevision, published, version } = await tenantIcpConfigService.deleteSignal(
         req.params.id, req.params.signalId,
         { expectedRevision: req.body?.expected_revision, actorUserId: req.user.id },
       );
 
       logger.info('Super admin deleted ICP signal', {
-        tenantId: req.params.id, signalId: req.params.signalId, softDeleted, published, by: req.user.email,
+        tenantId: req.params.id, signalId: req.params.signalId, published, by: req.user.email,
       });
-      res.json({ soft_deleted: softDeleted, config_revision: configRevision, published, version: version?.version ?? null });
+      res.json({ config_revision: configRevision, published, version: version?.version ?? null });
     } catch (err) {
       if (err.status) return res.status(err.status).json({ error: err.message });
       next(err);

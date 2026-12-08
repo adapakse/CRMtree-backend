@@ -692,6 +692,8 @@ describe('chat', () => {
       threadName: `${project.key}-${task.task_number} ${task.name}`, excerpt: 'Proszę o wycenę',
     });
     expect(call.data).toEqual({ source_type: 'project_message', project_id: project.id, task_id: task.id });
+    // The app clears a read thread's notifications by the opening of this tag.
+    expect(call.tag).toBe(`project_message:${project.id}:${task.id}:${posted.body.id}`);
     expect(call.badgeByUserId[worker.id]).toBe((await api('get', '/api/projects/unread-messages', worker)).body.total);
 
     const unconfigured = { isConfigured: () => false, sendToUsers: async () => { throw new Error('must not send'); } };

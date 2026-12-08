@@ -7,6 +7,15 @@
       "medium": "Średnie"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Formularz Google Ads, kampania {campaign}, {date}",
+    "details": "Zgłoszenie z formularza Google Ads — {date}. Kampania: {campaign}, formularz: {form}.",
+    "followUpTitle": "Skontaktuj się z leadem z Google Ads",
+    "leadNotes": "Lead utworzony automatycznie z formularza Google Ads.",
+    "newSubmissionTitle": "Nowe zgłoszenie z Google Ads — skontaktuj się",
+    "unnamedCompany": "Lead Google Ads {phone}"
+  },
   "hold": {
     "cancelledComment": "Hold zdjęty",
     "taskBody": "Hold zakończył się {until}. Powód: {reason}",

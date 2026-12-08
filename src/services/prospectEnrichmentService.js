@@ -1527,6 +1527,15 @@ function calcIcpDowngradeFlags(websiteUrl, websiteStatus, identityUnconfirmed = 
 const ICP_BLACKLIST_DEFAULT_KEYWORDS = ['hurtow', 'sprzedaż hurtowa', 'handel hurtowy', 'dystrybucja hurtowa'];
 const ICP_BLACKLIST_DEFAULT_PENALTY = 15;
 
+// Tenant's own description of its ideal customer. Empty = the default CRMtree profile.
+async function loadIcpClientProfile(tenantId) {
+  const { rows } = await db.query(
+    `SELECT value FROM app_settings WHERE key = 'prospect.icp_client_profile' AND tenant_id = $1`,
+    [tenantId],
+  );
+  return (rows[0]?.value || '').trim();
+}
+
 async function loadIcpBlacklistSettings(tenantId) {
   try {
     const [kw, pen] = await Promise.all([
@@ -4079,9 +4088,20 @@ async function continueCrawlToFull(baseUrl, crawlState) {
 // ogólne instrukcje, zasada "nie zgaduj", bramki, format odpowiedzi. Sekcja
 // SYGNAŁÓW jest doklejana dynamicznie (buildSystemPrompt) z konfiguracji
 // tenanta, patrz tenantIcpConfigService.js. Bramki zostają globalne w V1.
-const PROMPT_STATIC_HEADER = `Jesteś analitykiem oceniającym, czy firma B2B pasuje do profilu klienta systemu CRM
+const DEFAULT_PROMPT_INTRO = `Jesteś analitykiem oceniającym, czy firma B2B pasuje do profilu klienta systemu CRM
 (CRMtree) — firmy z formalnym działem handlowym i złożonym, relacyjnym procesem sprzedaży,
-nie sklepu samoobsługowego czy zakupu impulsowego.
+nie sklepu samoobsługowego czy zakupu impulsowego.`;
+const CUSTOM_PROFILE_LABEL = 'profilu idealnego klienta';
+
+function buildCustomPromptIntro(clientProfile) {
+  return `Jesteś analitykiem oceniającym, czy firma pasuje do profilu idealnego klienta.
+
+PROFIL IDEALNEGO KLIENTA:
+${clientProfile}`;
+}
+
+function buildPromptHeader(intro, profileLabel) {
+  return `${intro}
 
 ═══════════════════════════════════════
 ZASADA GŁÓWNA (recall-first — decyzja biznesowa 2026-09-23): firma ma trafić do
@@ -4124,8 +4144,11 @@ company_size: minimum 15 pracowników. Użyj DANYCH HANDLOWYCH Z BAZY KLIENTA (z
 
 ═══════════════════════════════════════
 SYGNAŁY (true/false) — każdy z nich to niezależne dopasowanie strukturalne (FIT) do
-profilu CRMtree, nie sygnał "dobrego momentu". Poniżej lista sygnałów TEGO KLIENTA —
+${profileLabel}, nie sygnał "dobrego momentu". Poniżej lista sygnałów TEGO KLIENTA —
 inny klient może mieć inną listę.`;
+}
+
+const PROMPT_STATIC_HEADER = buildPromptHeader(DEFAULT_PROMPT_INTRO, 'profilu CRMtree');
 
 // Blok promptu dla JEDNEGO sygnału tenanta — [key: ...] mówi AI dokładnie jakiej
 // wartości "key" użyć w odpowiedzi JSON (signals[].key musi być tym samym stringiem).
@@ -4145,7 +4168,7 @@ function buildSignalPromptBlock(signal) {
 // Przykładowe wpisy niżej są wygenerowane z RZECZYWISTYCH key aktywnych sygnałów
 // tego tenanta, więc AI wie dokładnie ile obiektów i jakich key oczekujemy —
 // walidacja odpowiedzi (validateAiSignalsResponse) to później twardo egzekwuje.
-function buildJsonContractSection(activeSignals) {
+function buildJsonContractSection(activeSignals, fitTarget = 'CRMtree') {
   const signalsExample = activeSignals
     .map(s => `    {"key": "${s.key}", "value": <true|false>, "reasoning": "<max 10 słów>"}`)
     .join(',\n');
@@ -4159,7 +4182,7 @@ Zwróć odpowiedź WYŁĄCZNIE jako JSON (bez markdown, bez \`\`\`):
   "signals": [
 ${signalsExample}
   ],
-  "ai_summary": "<2-3 zdania po polsku: DLACZEGO ta firma pasuje lub nie pasuje do CRMtree, jakie konkretne cechy na to wskazują>",
+  "ai_summary": "<2-3 zdania po polsku: DLACZEGO ta firma pasuje lub nie pasuje do ${fitTarget}, jakie konkretne cechy na to wskazują>",
   "key_contacts": [
     {"name": "<imię nazwisko>", "title": "<stanowisko>", "email": "<email lub null>", "phone": "<telefon lub null>"}
   ]
@@ -4175,9 +4198,13 @@ Dla key_contacts: wypełnij tylko pola których jesteś pewien. Puste pole → n
 // jest wspólny dla wszystkich, doklejana jest tylko sekcja sygnałów i przykładowy
 // kontrakt JSON zbudowany z aktywnych sygnałów TEGO tenanta (tyle wpisów, ile ma
 // aktywnych sygnałów — 5, 8, 12, cokolwiek).
-function buildSystemPrompt(activeSignals) {
+function buildSystemPrompt(activeSignals, clientProfile = '') {
   const signalsSection = activeSignals.map(buildSignalPromptBlock).join('\n\n');
-  return `${PROMPT_STATIC_HEADER}\n\n${signalsSection}\n\n${buildJsonContractSection(activeSignals)}`;
+  const header = clientProfile
+    ? buildPromptHeader(buildCustomPromptIntro(clientProfile), CUSTOM_PROFILE_LABEL)
+    : PROMPT_STATIC_HEADER;
+  const contract = buildJsonContractSection(activeSignals, clientProfile ? CUSTOM_PROFILE_LABEL : undefined);
+  return `${header}\n\n${signalsSection}\n\n${contract}`;
 }
 
 // Zwalidowana odpowiedź AI dla "signals": każdy AKTYWNY sygnał tenanta musi
@@ -4297,8 +4324,8 @@ ${websiteText ? `TREŚĆ ZE STRONY WWW:\n${websiteText}` : 'Strona WWW niedostę
 // Połączony prompt (dla endpointu inspekcji /prompt) — activeSignals to
 // aktywna konfiguracja ICP tenanta (tenantIcpConfigService.getActiveConfig()
 // .activeSignals), caller ją pobiera raz i przekazuje tutaj.
-function buildPromptText(company, krsData, websiteText, activeSignals, fbData = null, linkedinText = '', gusData = null, pracujText = '') {
-  return `${buildSystemPrompt(activeSignals)}\n\n${buildUserMessage(company, krsData, websiteText, fbData, linkedinText, gusData, pracujText)}`;
+function buildPromptText(company, krsData, websiteText, activeSignals, fbData = null, linkedinText = '', gusData = null, pracujText = '', clientProfile = '') {
+  return `${buildSystemPrompt(activeSignals, clientProfile)}\n\n${buildUserMessage(company, krsData, websiteText, fbData, linkedinText, gusData, pracujText)}`;
 }
 
 
@@ -4314,7 +4341,7 @@ function buildPromptText(company, krsData, websiteText, activeSignals, fbData = 
 // (naprawione 2026-09-23 — wcześniej zwracało result=null, co enrichOne cicho
 // zapisywał jako pozornie ukończony enrichment z zerowym wynikiem).
 async function analyzeWithAi(company, krsData, websiteText, activeSignals, fbData = null, linkedinText = '', gusData = null, pracujText = '') {
-  const systemPrompt = buildSystemPrompt(activeSignals);
+  const systemPrompt = buildSystemPrompt(activeSignals, await loadIcpClientProfile(company.tenant_id));
   const userMessage = buildUserMessage(company, krsData, websiteText, fbData, linkedinText, gusData, pracujText);
 
   // Dostawca, klucz i model pochodzą z konfiguracji TENANTA (tenant_ai_config,
@@ -5480,7 +5507,7 @@ module.exports = {
   fetchKRS, findWebsiteUrl, scrapeWebsite, normalizeName, fetchPage, extractText, extractInternalLinks, scoreLinkRelevance,
   extractContactsFromHtml, extractPhonesFromText, extractEmailsFromText,
   checkDomainIdentity, isDomainParkingPage, isDomainTrustedForThisRun,
-  matchesIcpBlacklist, getIcpScoringRules, calcIcpScore, buildSignalReasoningMap,
+  matchesIcpBlacklist, getIcpScoringRules, loadIcpClientProfile, calcIcpScore, buildSignalReasoningMap,
   // Eksport na potrzeby ręcznego/testowego wywołania fallbacku drugiej domeny
   // w izolacji (audyt 21.08) — enrichOne woła resolveDomainFallback()
   // wewnętrznie (patrz gałąź "domena niepotwierdzona i nie zaufana"), ten

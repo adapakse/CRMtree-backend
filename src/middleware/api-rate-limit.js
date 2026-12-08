@@ -13,7 +13,9 @@ function apiRateLimitKey(req) {
   const header = req.headers.authorization || "";
   if (header.startsWith("Bearer ")) {
     try {
-      const { sub } = jwt.verify(header.slice(7), config.jwt.secret, { algorithms: ["HS256"] });
+      const { sub, gid } = jwt.verify(header.slice(7), config.jwt.secret, { algorithms: ["HS256"] });
+      // AI assistant traffic (MCP) has its own budget per connection.
+      if (gid) return `mcp:${gid}`;
       if (sub) return `user:${sub}`;
     } catch {
       // Expired or invalid token: fall back to the IP, the request is rejected later anyway.
@@ -30,7 +32,8 @@ function isExemptFromApiRateLimit(req) {
     req.path.startsWith("/auth/") ||
     req.path === "/signing/webhook" ||
     req.path === "/crm/whatsapp/webhook" ||
-    req.path.startsWith("/webhooks/sendgrid/")
+    req.path.startsWith("/webhooks/sendgrid/") ||
+    req.path.startsWith("/webhooks/google-ads/")
   );
 }
 

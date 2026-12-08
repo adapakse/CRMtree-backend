@@ -133,6 +133,10 @@ describe("sending", () => {
 
     await createPushService(transport).sendToUsers(reminder([anna.id]));
     expect(transport.sent.at(-1)).not.toHaveProperty("badge");
+    expect(transport.sent.at(-1)).not.toHaveProperty("tag");
+
+    await createPushService(transport).sendToUsers({ ...reminder([anna.id]), tag: "project_message:p1:project:m1" });
+    expect(transport.sent.at(-1).tag).toBe("project_message:p1:project:m1");
   });
 
   test("the icon badge alone goes to the user's iPhones, without a notification", async () => {

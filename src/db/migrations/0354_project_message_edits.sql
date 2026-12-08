@@ -1,4 +1,4 @@
--- 0345_project_message_edits.sql
+-- 0354_project_message_edits.sql
 -- The author of a chat message may correct it or take it back (requested by
 -- a customer, 2026-11-27).
 --

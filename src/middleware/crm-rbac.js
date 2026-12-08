@@ -18,6 +18,8 @@ const db = require('../config/database');
 
 const CRM_ROLES = ['salesperson', 'sales_manager'];
 
+const hasCrmAccess = (user) => Boolean(user.is_admin || CRM_ROLES.includes(user.crm_role));
+
 /**
  * Middleware: wymaga zalogowania + posiadania roli CRM lub bycia adminem.
  */
@@ -25,8 +27,7 @@ function crmAuth(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  const hasCrmAccess = req.user.is_admin || CRM_ROLES.includes(req.user.crm_role);
-  if (!hasCrmAccess) {
+  if (!hasCrmAccess(req.user)) {
     return res.status(403).json({
       error: 'Brak uprawnień do modułu CRM. Wymagana rola: salesperson lub sales_manager.',
     });
@@ -335,6 +336,15 @@ function canOperateForOwner(req, ownerId) {
 // 'email_campaigns' is new (migration 0337) — nobody had access before, so no backfill.
 const USER_MANAGED_FEATURES = new Set(['call_analysis', 'email_campaigns']);
 
+// A module without a tenant_features row counts as enabled.
+async function isFeatureEnabled(tenantId, feature) {
+  const { rows } = await db.query(
+    'SELECT is_enabled FROM tenant_features WHERE tenant_id = $1 AND feature = $2',
+    [tenantId, feature]
+  );
+  return !(rows.length && rows[0].is_enabled === false);
+}
+
 /**
  * Middleware factory: blokuje endpoint, jeśli moduł nie jest włączony dla
  * tenanta ALBO (dla modułów z USER_MANAGED_FEATURES) pytający nie ma
@@ -348,11 +358,7 @@ function requireFeature(feature) {
     try {
       const tenantId = req.user?.tenant_id;
       if (!tenantId) return next(); // super admin / gold — brak ograniczeń
-      const { rows } = await db.query(
-        'SELECT is_enabled FROM tenant_features WHERE tenant_id = $1 AND feature = $2',
-        [tenantId, feature]
-      );
-      if (rows.length && rows[0].is_enabled === false) {
+      if (!(await isFeatureEnabled(tenantId, feature))) {
         return res.status(403).json({ error: `Moduł '${feature}' nie jest aktywny dla tego tenanta.`, code: 'FEATURE_DISABLED' });
       }
 
@@ -371,4 +377,4 @@ function requireFeature(feature) {
   };
 }
 
-module.exports = { crmAuth, loadCrmScope, loadCrmModuleGrants, requireCrmManager, crmScope, assertOwnership, canOperateForOwner, requireFeature, USER_MANAGED_FEATURES, pushCrmScopeCondition };
+module.exports = { crmAuth, hasCrmAccess, isFeatureEnabled, loadCrmScope, loadCrmModuleGrants, requireCrmManager, crmScope, assertOwnership, canOperateForOwner, requireFeature, USER_MANAGED_FEATURES, pushCrmScopeCondition };

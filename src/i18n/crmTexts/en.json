@@ -7,6 +7,15 @@
       "medium": "Medium"
     }
   },
+  "googleAds": {
+    "assignerName": "Google Ads",
+    "consentNote": "Google Ads form, campaign {campaign}, {date}",
+    "details": "Google Ads lead form submission — {date}. Campaign: {campaign}, form: {form}.",
+    "followUpTitle": "Contact the Google Ads lead",
+    "leadNotes": "Lead created automatically from a Google Ads lead form.",
+    "newSubmissionTitle": "New Google Ads submission — get in touch",
+    "unnamedCompany": "Google Ads lead {phone}"
+  },
   "hold": {
     "cancelledComment": "Hold removed",
     "taskBody": "The hold ended on {until}. Reason: {reason}",

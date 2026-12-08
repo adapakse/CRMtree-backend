@@ -268,6 +268,9 @@ async function notifyNewMessage({ tenantId, project, task = null, author, messag
         ...(task ? { task_id: task.id } : {}),
       },
       badgeByUserId,
+      // One tag per message, opening with its thread: the app removes the
+      // thread's notifications from the phone when the thread is read there.
+      tag: `project_message:${project.id}:${task ? task.id : 'project'}:${message.id}`,
     });
   } catch (error) {
     // The message is saved; a notification that could not be prepared must not fail the request.

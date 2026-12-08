@@ -1,4 +1,4 @@
--- 0346_project_message_versions.sql
+-- 0355_project_message_versions.sql
 -- What a chat message said before its author corrected it. The chat feeds
 -- decisions (returns for revision, agreed dates), so a correction must not
 -- erase what was written: the project manager and the tenant admin can see

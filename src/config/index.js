@@ -75,6 +75,16 @@ const config = {
     },
     // Development environments (local, INT) only log e-mails unless this is on.
     sendInDev: optional("EMAIL_SEND_IN_DEV", "false") === "true",
+    // The SMTP credentials belong to a ZeptoMail sandbox Mail Agent: mails go
+    // through ZeptoMail (visible in its logs, bounces can be simulated) but are
+    // never delivered. Lets test environments run the real sending path even
+    // though their database holds real people's addresses.
+    sandbox: optional("EMAIL_SANDBOX", "false") === "true",
+    // "smtp" (default) or "api" — ZeptoMail's HTTP API with the same Send Mail
+    // token (EMAIL_SMTP_PASSWORD). The API works where ZeptoMail refuses the SMTP
+    // login (seen on 2026-12-02 for a sandbox agent of an account under review).
+    transport: optional("EMAIL_TRANSPORT", "smtp"),
+    apiUrl: optional("EMAIL_API_URL", "https://api.zeptomail.eu/v1.1/email"),
   },
 
   // ─── Google Workspace / Gmail API ─────────────────────────────────────────

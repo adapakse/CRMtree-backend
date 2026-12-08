@@ -1200,14 +1200,14 @@ router.delete('/icp-signals/:signalId',
   ], validate,
   async (req, res, next) => {
     try {
-      const { softDeleted, configRevision, published, version } = await tenantIcpConfigService.deleteSignal(
+      const { configRevision, published, version } = await tenantIcpConfigService.deleteSignal(
         req.user.tenant_id, req.params.signalId,
         { expectedRevision: req.body?.expected_revision, actorUserId: req.user.id },
       );
       logger.info('Tenant admin deleted ICP signal', {
-        tenantId: req.user.tenant_id, signalId: req.params.signalId, softDeleted, published, by: req.user.email,
+        tenantId: req.user.tenant_id, signalId: req.params.signalId, published, by: req.user.email,
       });
-      res.json({ soft_deleted: softDeleted, config_revision: configRevision, published, version: version?.version ?? null });
+      res.json({ config_revision: configRevision, published, version: version?.version ?? null });
     } catch (err) {
       if (err.status) return res.status(err.status).json({ error: err.message });
       next(err);
@@ -1448,7 +1448,10 @@ router.get('/:id/prompt',
         : null;
 
       const icpConfig = await tenantIcpConfigService.getActiveConfig(req.user.tenant_id);
-      const promptText = enrichSvc.buildPromptText(p, krsData, websiteStats, icpConfig.activeSignals);
+      const clientProfile = await enrichSvc.loadIcpClientProfile(req.user.tenant_id);
+      const promptText = enrichSvc.buildPromptText(
+        p, krsData, websiteStats, icpConfig.activeSignals, null, '', null, '', clientProfile,
+      );
       res.json({ prompt: promptText });
     } catch (err) { next(err); }
   }
