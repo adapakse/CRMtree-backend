@@ -327,6 +327,23 @@ describe('review by the PM', () => {
     expect(history[0]).toMatchObject({ review_decision: 'returned', review_comment: 'Brakuje załącznika z wyceną' });
   });
 
+  test('two decisions sent at once end as one', async () => {
+    const task = await createTask({ assignee_ids: [worker.id] });
+    await handOver(task);
+
+    const answers = await Promise.all([
+      review(pm, task, { decision: 'return', comment: 'Popraw' }),
+      review(pm, task, { decision: 'return', comment: 'Popraw' }),
+    ]);
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find((answer) => answer.status === 409).body.code).toBe('TASK_NOT_IN_REVIEW');
+    const { rows: [counted] } = await db.query(
+      'SELECT count(*)::int AS decisions FROM project_task_reviews WHERE task_id = $1', [task.id],
+    );
+    expect(counted.decisions).toBe(1);
+  });
+
   test('accepting closes the task and records when; returns stay counted', async () => {
     const task = await createTask({ assignee_ids: [worker.id] });
     await handOver(task);

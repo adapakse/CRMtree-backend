@@ -202,9 +202,13 @@ async function reviewTask({ tenantId, project, taskId, actor, decision, comment 
   if (!nextStatusId) throw httpError(409, 'Brak skonfigurowanych statusów zadań', 'TASK_NO_STATUSES');
 
   await db.transaction(async (client) => {
-    await client.query(
-      'UPDATE project_tasks SET status_id = $1, updated_at = now() WHERE id = $2', [nextStatusId, task.id],
+    // The status condition makes two decisions sent at once end as one: the
+    // second finds the task already moved and changes nothing.
+    const { rowCount } = await client.query(
+      'UPDATE project_tasks SET status_id = $1, updated_at = now() WHERE id = $2 AND status_id = $3',
+      [nextStatusId, task.id, task.status_id],
     );
+    if (!rowCount) throw httpError(409, 'The task is not waiting for review', 'TASK_NOT_IN_REVIEW');
     await syncCompletedAt(client, task.id);
     await client.query(
       `INSERT INTO project_task_reviews (tenant_id, project_id, task_id, reviewer_id, decision, comment)
