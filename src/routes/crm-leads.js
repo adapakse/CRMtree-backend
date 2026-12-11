@@ -17,6 +17,8 @@ const testAccountSvc = require('../services/testAccountService');
 const crmLeadHoldSvc = require('../services/crmLeadHoldService');
 const tenantFields   = require('../services/tenantFieldService');
 const leadStageSvc   = require('../services/leadStageService');
+const leadCreateService = require('../services/leadCreateService');
+const { leadCreateRules } = require('../middleware/lead-create-rules');
 const email          = require('../utils/email');
 const pushService    = require('../services/pushService');
 const { resolveLocale } = require('../config/locales');
@@ -199,92 +201,24 @@ router.get('/',
 
 // ── POST /api/crm/leads ───────────────────────────────────────────
 router.post('/',
-  [
-    body('company').notEmpty().trim(),
-    body('contact_name').optional().trim(),
-    body('contact_title').optional().trim(),
-    body('email').optional({ nullable: true, checkFalsy: true }).isEmail().normalizeEmail(),
-    body('phone').optional().trim(),
-    body('source').optional().trim(),
-    // Lista dozwolonych etapów zależy od tenanta (tenant_lead_stages), więc nie
-    // da się jej zamknąć w isIn() — sprawdzamy ją w handlerze.
-    body('stage').optional().isString().trim(),
-    body('value_pln').optional({ nullable: true }).isFloat({ min: 0 }),
-    body('annual_turnover_currency').optional({ nullable: true }).isString(),
-    body('online_pct').optional({ nullable: true }).isInt({ min: 0, max: 100 }),
-    body('probability').optional({ nullable: true }).isInt({ min: 0, max: 100 }),
-    body('close_date').optional({ nullable: true }).isDate(),
-    body('industry').optional().trim(),
-    body('assigned_to').optional({ nullable: true, checkFalsy: true }).matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
-    body('tags').optional().isArray(),
-    body('notes').optional().trim(),
-    body('hot').optional().isBoolean(),
-    body('first_contact_date').optional({ nullable: true }).isDate(),
-    body('nip').optional({ nullable: true }).trim(),
-    body('first_contact_date').optional({ nullable: true }).isDate(),
-  ],
+  leadCreateRules,
   validate,
   async (req, res, next) => {
     try {
-      const {
-        company, contact_name, contact_title, email, phone, source,
-        value_pln, annual_turnover_currency, online_pct, probability, close_date, industry,
-        assigned_to, tags, notes, hot = false, nip,
-      } = req.body;
-
-      // Etap wejściowy bierzemy z konfiguracji tenanta, nie ze stałej 'new' —
-      // jego kod jest niezmienny, ale to konfiguracja mówi, który etap jest
-      // pierwszy w lejku.
-      const stageConfig = await leadStageSvc.getStageConfig(req.tenantId);
-      const stage = req.body.stage || stageConfig.entryKey;
-      if (!stageConfig.selectableKeys.includes(stage)) {
-        return res.status(400).json({ error: `Nieznany etap leada: "${stage}".` });
-      }
-
-      // Handlowiec może przypisać tylko do siebie
-      const ownerId = req.isCrmManager ? (assigned_to || req.user.id) : req.user.id;
-
-      // Sprawdź unikalność NIP w leadach i partnerach
-      if (nip) {
-        const { rows: nipCheck } = await db.query(
-          `SELECT 'lead' AS src FROM crm_leads WHERE nip = $1 AND tenant_id = $2
-           UNION ALL SELECT 'partner' AS src FROM crm_partners WHERE nip = $1 AND tenant_id = $2
-           LIMIT 1`,
-          [nip, req.tenantId]
-        );
-        if (nipCheck.length) {
-          return res.status(409).json({ error: 'Ten Numer NIP jest już przypisany dla innego rekordu.' });
-        }
-      }
-
-      const { rows } = await db.query(`
-        INSERT INTO crm_leads
-          (company, contact_name, contact_title, email, phone, source, stage,
-           value_pln, annual_turnover_currency, online_pct, probability, close_date, industry, assigned_to,
-           tags, notes, hot, nip, created_by, agent_name, agent_email, agent_phone,
-           website, logo_url, first_contact_date, tenant_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
-        RETURNING *
-      `, [
-        company, contact_name||null, contact_title||null, email||null,
-        phone||null, source||null, stage,
-        value_pln||null, annual_turnover_currency||'PLN', online_pct||null, probability||null, close_date||null, industry||null,
-        ownerId, tags||[], notes||null, hot, nip||null, req.user.id,
-        req.body.agent_name||null, req.body.agent_email||null, req.body.agent_phone||null,
-        req.body.website||null, req.body.logo_url||null,
-        req.body.first_contact_date||null, req.tenantId,
-      ]);
-
-      await audit.log({
-        user:      req.user,
-        action:    'crm_lead_create',
-        afterState: { company, stage, assigned_to: ownerId },
-        metadata:  { lead_id: rows[0].id },
+      const lead = await leadCreateService.createLead({
+        fields: req.body,
+        user: req.user,
+        tenantId: req.tenantId,
+        isCrmManager: req.isCrmManager,
         ipAddress: req.auditContext?.ipAddress,
       });
-
-      res.status(201).json(rows[0]);
-    } catch (err) { next(err); }
+      res.status(201).json(lead);
+    } catch (err) {
+      if (Object.values(leadCreateService.LEAD_CREATE_ERRORS).includes(err.code)) {
+        return res.status(err.status).json({ error: err.message });
+      }
+      next(err);
+    }
   }
 );
 
