@@ -81,6 +81,8 @@ const googleAdsWebhookRoutes = require('./routes/google-ads-webhook');
 
 require('./middleware/auth');
 
+const { attachErrorCode } = require('./middleware/error-code');
+
 const app = express();
 
 // ─── Trust proxy ──────────────────────────────────────────
@@ -89,6 +91,10 @@ const app = express();
 // userow jako jednego klienta i blokuje cala aplikacje po dobiciu limitu.
 // '1' = ufamy jednemu hopowi proxy. Zwiekszyc, jesli warstw proxy jest wiecej.
 app.set('trust proxy', 2);
+
+// Every error answer with a known message gets its stable `code`, which the
+// web and the mobile app turn into a text in the user's language.
+app.use(attachErrorCode);
 
 // ─── Security headers ─────────────────────────────────────
 app.use(helmet({

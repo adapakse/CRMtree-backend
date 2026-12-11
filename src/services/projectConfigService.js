@@ -42,7 +42,7 @@ const MAX_LIST_OPTION_LENGTH = 120;
 const DEFAULT_STATUSES = [
   { key: 'todo',       category: 'todo',        color: '#6B7280' },
   { key: 'inProgress', category: 'in_progress', color: '#3B82F6' },
-  { key: 'review',     category: 'in_progress', color: '#F59E0B' },
+  { key: 'review',     category: 'in_progress', color: '#F59E0B', isReview: true },
   { key: 'done',       category: 'done',        color: '#3BAA5D' },
 ];
 const DEFAULT_TYPES = [
@@ -104,9 +104,10 @@ async function seedDefaults(tenantId) {
     const statusIdByKey = {};
     for (const [index, status] of DEFAULT_STATUSES.entries()) {
       const { rows: [row] } = await client.query(
-        `INSERT INTO project_task_statuses (tenant_id, name, category, color, sort_order)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [tenantId, translate(locale, `projectDefaults.statuses.${status.key}`), status.category, status.color, index],
+        `INSERT INTO project_task_statuses (tenant_id, name, category, color, sort_order, is_review)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [tenantId, translate(locale, `projectDefaults.statuses.${status.key}`), status.category, status.color, index,
+         status.isReview === true],
       );
       statusIdByKey[status.key] = row.id;
     }
@@ -220,7 +221,7 @@ async function getConfig(tenantId) {
 
   const [statuses, types, priorities, transitions, fieldDefinitions, costCategories] = await Promise.all([
     db.query(
-      `SELECT id, name, category, color, sort_order, is_active
+      `SELECT id, name, category, color, sort_order, is_active, is_review
        FROM project_task_statuses WHERE tenant_id = $1 ORDER BY sort_order, name`, [tenantId]),
     db.query(
       `SELECT id, name, color, sort_order, is_active
@@ -276,7 +277,8 @@ async function updateDictionaryItem(tenantId, dictionary, id, changes) {
   const table = dictionaryTable(dictionary);
   const editable = ['name', 'is_active'];
   if (dictionary !== COST_CATEGORIES) editable.push('color');
-  if (dictionary === 'statuses') editable.push('category');
+  // is_review: tasks in this status wait for the PM to accept or return them.
+  if (dictionary === 'statuses') editable.push('category', 'is_review');
 
   const setClauses = [];
   const params = [];

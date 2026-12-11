@@ -16,6 +16,7 @@
     "test": "jest --runInBand --forceExit",
     "test:watch": "jest --watch",
     "i18n:check": "node scripts/i18n-check.js",
+    "errors:check": "node scripts/error-codes-check.js",
     "lint": "eslint src/",
     "format:check": "prettier --check 'src/**/*.js'"
   },

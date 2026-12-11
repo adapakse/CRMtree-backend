@@ -16,6 +16,7 @@
 
 const db = require('../config/database');
 const projectDeadlineService = require('./projectDeadlineService');
+const { httpError } = require('../utils/httpError');
 
 const PROJECT_ROLES = ['pm', 'internal_participant', 'external_participant', 'controller'];
 const ACCESS_LEVELS = ['full', 'read'];
@@ -23,12 +24,6 @@ const ACCESS_LEVELS = ['full', 'read'];
 const KEY_MAX_LENGTH       = 4;
 const KEY_FALLBACK         = 'PRJ';
 const KEY_MAX_SUFFIX_TRIES = 200;
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
 
 // The PM always edits the whole project and the controller only ever reads,
 // so their access level is not a choice.
@@ -42,10 +37,10 @@ function resolveAccessLevel(role, requestedLevel) {
 function assertRoleMatchesAccountKind(role, isExternalUser) {
   if (!PROJECT_ROLES.includes(role)) throw httpError(400, 'Nieznana rola projektowa');
   if (isExternalUser && (role === 'pm' || role === 'internal_participant')) {
-    throw httpError(400, 'Konto zewnętrzne może być tylko uczestnikiem zewnętrznym lub kontrolerem');
+    throw httpError(400, 'Konto zewnętrzne może być tylko uczestnikiem zewnętrznym lub kontrolerem', 'PROJECT_ROLE_EXTERNAL_ACCOUNT');
   }
   if (!isExternalUser && role === 'external_participant') {
-    throw httpError(400, 'Rola uczestnika zewnętrznego wymaga konta oznaczonego jako zewnętrzne');
+    throw httpError(400, 'Rola uczestnika zewnętrznego wymaga konta oznaczonego jako zewnętrzne', 'PROJECT_ROLE_NEEDS_EXTERNAL_ACCOUNT');
   }
 }
 
@@ -73,7 +68,7 @@ async function generateUniqueKey(client, tenantId, name) {
   for (let suffix = 2; suffix <= KEY_MAX_SUFFIX_TRIES; suffix++) {
     if (!taken.has(`${base}${suffix}`)) return `${base}${suffix}`;
   }
-  throw httpError(409, 'Nie udało się nadać prefiksu projektu');
+  throw httpError(409, 'Nie udało się nadać prefiksu projektu', 'PROJECT_KEY_TAKEN');
 }
 
 // Sort key → ORDER BY expressions over the `project` wrapper of searchProjects.
@@ -264,7 +259,7 @@ async function searchProjects({
 
 function assertDateOrder(startDate, endDate) {
   if (startDate && endDate && endDate < startDate) {
-    throw httpError(400, 'The project end date cannot be earlier than its start date');
+    throw httpError(400, 'The project end date cannot be earlier than its start date', 'END_DATE_BEFORE_START');
   }
 }
 
@@ -287,7 +282,7 @@ async function createProject({ tenantId, user, name, description, startDate, end
     });
   } catch (err) {
     // Two projects created at the same moment picked the same key.
-    if (err.code === '23505') throw httpError(409, 'Prefiks projektu jest już zajęty — spróbuj ponownie');
+    if (err.code === '23505') throw httpError(409, 'Prefiks projektu jest już zajęty — spróbuj ponownie', 'PROJECT_KEY_TAKEN');
     throw err;
   }
 }
@@ -408,7 +403,7 @@ async function addMember({ tenantId, projectId, userId, role, accessLevel, added
     'SELECT is_external FROM users WHERE id = $1 AND tenant_id = $2 AND is_active',
     [userId, tenantId],
   );
-  if (!candidate) throw httpError(400, 'Nie znaleziono aktywnego użytkownika');
+  if (!candidate) throw httpError(400, 'Nie znaleziono aktywnego użytkownika', 'PROJECT_USER_NOT_FOUND');
   assertRoleMatchesAccountKind(role, candidate.is_external);
   const level = resolveAccessLevel(role, accessLevel);
   try {
@@ -418,7 +413,7 @@ async function addMember({ tenantId, projectId, userId, role, accessLevel, added
       [projectId, userId, tenantId, role, level, addedBy],
     );
   } catch (err) {
-    if (err.code === '23505') throw httpError(409, 'Użytkownik jest już członkiem projektu');
+    if (err.code === '23505') throw httpError(409, 'Użytkownik jest już członkiem projektu', 'PROJECT_MEMBER_EXISTS');
     throw err;
   }
   return { role, access_level: level };
@@ -430,7 +425,7 @@ async function assertAnotherPmRemains(client, projectId, userId) {
      WHERE project_id = $1 AND role = 'pm' AND user_id <> $2 LIMIT 1`,
     [projectId, userId],
   );
-  if (!rows.length) throw httpError(409, 'Projekt musi mieć co najmniej jednego PM-a');
+  if (!rows.length) throw httpError(409, 'Projekt musi mieć co najmniej jednego PM-a', 'PROJECT_NEEDS_PM');
 }
 
 async function updateMember({ projectId, userId, role, accessLevel }) {
@@ -442,7 +437,7 @@ async function updateMember({ projectId, userId, role, accessLevel }) {
        FOR UPDATE OF m`,
       [projectId, userId],
     );
-    if (!current) throw httpError(404, 'Nie znaleziono członka projektu');
+    if (!current) throw httpError(404, 'Nie znaleziono członka projektu', 'PROJECT_MEMBER_NOT_FOUND');
 
     const nextRole = role ?? current.role;
     assertRoleMatchesAccountKind(nextRole, current.is_external);
@@ -467,7 +462,7 @@ async function removeMember({ projectId, userId }) {
       'SELECT role, access_level FROM project_members WHERE project_id = $1 AND user_id = $2 FOR UPDATE',
       [projectId, userId],
     );
-    if (!current) throw httpError(404, 'Nie znaleziono członka projektu');
+    if (!current) throw httpError(404, 'Nie znaleziono członka projektu', 'PROJECT_MEMBER_NOT_FOUND');
     if (current.role === 'pm') await assertAnotherPmRemains(client, projectId, userId);
 
     await client.query(

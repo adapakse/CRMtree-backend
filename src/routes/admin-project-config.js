@@ -105,6 +105,7 @@ router.patch(
     isAnyUUID(param('id')),
     body('name').optional().isString().trim().notEmpty().isLength({ max: 80 }),
     body('is_active').optional().isBoolean(),
+    body('is_review').optional().isBoolean(),
     ...dictionaryItemRules,
   ],
   validate,

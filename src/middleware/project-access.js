@@ -15,7 +15,7 @@ async function loadProject(req, res, next) {
       tenantId: req.tenantId, user: req.user, projectId: req.params.id,
     });
     // Same answer for "does not exist" and "not a member" — project ids must not leak.
-    if (!access) return res.status(404).json({ error: 'Nie znaleziono projektu' });
+    if (!access) return res.status(404).json({ error: 'Nie znaleziono projektu', code: 'PROJECT_NOT_FOUND' });
     req.project = access.project;
     req.projectMembership = access.membership;
     req.canManageProject = access.canManage;
@@ -25,12 +25,12 @@ async function loadProject(req, res, next) {
 
 function requireProjectManager(req, res, next) {
   if (req.canManageProject) return next();
-  return res.status(403).json({ error: 'Wymagana rola PM w tym projekcie' });
+  return res.status(403).json({ error: 'Wymagana rola PM w tym projekcie', code: 'PROJECT_PM_REQUIRED' });
 }
 
 function requireOpenProject(req, res, next) {
   if (req.project.status === 'open') return next();
-  return res.status(409).json({ error: 'Projekt jest zamknięty' });
+  return res.status(409).json({ error: 'Projekt jest zamknięty', code: 'PROJECT_CLOSED' });
 }
 
 // Project finance is a tenant-level option; with it switched off every finance

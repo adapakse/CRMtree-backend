@@ -164,7 +164,7 @@ describe('editing content', () => {
       expect((await patchTask(pm, task, { name: 'Y' })).status).toBe(409);
       const detail = await api('get', tasksUrl(`/${task.id}`), pm);
       expect(detail.body.permissions).toEqual({
-        can_edit_content: false, can_edit_structure: false, allowed_status_ids: [],
+        can_edit_content: false, can_edit_structure: false, allowed_status_ids: [], can_review: false,
       });
     } finally {
       await api('post', `/api/projects/${project.id}/reopen`, pm);
@@ -279,6 +279,233 @@ describe('custom fields', () => {
   });
 });
 
+describe('review by the PM', () => {
+  const review = (user, task, body) => api('post', tasksUrl(`/${task.id}/review`), user).send(body);
+  const handOver = async (task) => {
+    await patchTask(worker, task, { status_id: statusByName['W toku'] });
+    const handed = await patchTask(worker, task, { status_id: statusByName['Do weryfikacji'] });
+    expect(handed.status).toBe(200);
+    return handed.body;
+  };
+
+  test('the assignee hands the task over; only the PM decides, and only while it waits', async () => {
+    const task = await createTask({ assignee_ids: [worker.id] });
+    expect((await review(pm, task, { decision: 'accept' })).body.code).toBe('TASK_NOT_IN_REVIEW');
+
+    const waiting = await handOver(task);
+    expect(waiting.is_in_review).toBe(true);
+    expect(waiting.permissions.can_review).toBe(false);
+    expect((await api('get', tasksUrl(`/${task.id}`), pm)).body.permissions.can_review).toBe(true);
+
+    const byWorker = await review(worker, task, { decision: 'accept' });
+    expect(byWorker.status).toBe(403);
+    expect(byWorker.body.code).toBe('TASK_REVIEW_PM_ONLY');
+    expect((await review(pm, task, { decision: 'maybe' })).status).toBe(400);
+  });
+
+  test('a return needs a comment, sends the task back to work and tells the assignee in the task chat', async () => {
+    const task = await createTask({ assignee_ids: [worker.id] });
+    await handOver(task);
+
+    const silent = await review(pm, task, { decision: 'return', comment: '   ' });
+    expect(silent.status).toBe(400);
+    expect(silent.body.code).toBe('TASK_RETURN_COMMENT_REQUIRED');
+
+    const returned = await review(pm, task, { decision: 'return', comment: 'Brakuje załącznika z wyceną' });
+    expect(returned.status).toBe(200);
+    expect(returned.body).toMatchObject({
+      status_id: statusByName['W toku'], is_in_review: false, return_count: 1,
+      last_return: { comment: 'Brakuje załącznika z wyceną' },
+    });
+
+    const thread = (await api('get', tasksUrl(`/${task.id}/messages`), worker)).body;
+    expect(thread.at(-1)).toMatchObject({ body: 'Brakuje załącznika z wyceną', kind: 'review_return', author_id: pm.id });
+    const unread = (await api('get', '/api/projects/unread-messages', worker)).body;
+    expect(unread.projects.flatMap((entry) => entry.tasks)).toContainEqual({ task_id: task.id, unread: 1 });
+
+    const history = (await api('get', tasksUrl(`/${task.id}/history`), pm)).body;
+    expect(history[0]).toMatchObject({ review_decision: 'returned', review_comment: 'Brakuje załącznika z wyceną' });
+  });
+
+  test('two decisions sent at once end as one', async () => {
+    const task = await createTask({ assignee_ids: [worker.id] });
+    await handOver(task);
+
+    const answers = await Promise.all([
+      review(pm, task, { decision: 'return', comment: 'Popraw' }),
+      review(pm, task, { decision: 'return', comment: 'Popraw' }),
+    ]);
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find((answer) => answer.status === 409).body.code).toBe('TASK_NOT_IN_REVIEW');
+    const { rows: [counted] } = await db.query(
+      'SELECT count(*)::int AS decisions FROM project_task_reviews WHERE task_id = $1', [task.id],
+    );
+    expect(counted.decisions).toBe(1);
+  });
+
+  test('accepting closes the task and records when; returns stay counted', async () => {
+    const task = await createTask({ assignee_ids: [worker.id] });
+    await handOver(task);
+    await review(pm, task, { decision: 'return', comment: 'Popraw daty' });
+    await patchTask(worker, task, { status_id: statusByName['Do weryfikacji'] });
+
+    const accepted = await review(pm, task, { decision: 'accept' });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body).toMatchObject({
+      status_id: statusByName['Zakończone'], status_category: 'done', return_count: 1,
+    });
+    const { rows: [stored] } = await db.query('SELECT completed_at FROM project_tasks WHERE id = $1', [task.id]);
+    expect(stored.completed_at).not.toBeNull();
+    const { rows: decisions } = await db.query(
+      'SELECT decision FROM project_task_reviews WHERE task_id = $1 ORDER BY created_at', [task.id],
+    );
+    expect(decisions.map((row) => row.decision)).toEqual(['returned', 'accepted']);
+  });
+});
+
+describe('team ranking', () => {
+  const isoDay = (offsetDays) => new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+  const ranking = (user, params = `from=${isoDay(-40)}&to=${isoDay(1)}`) => api('get', `/api/projects/ranking?${params}`, user);
+  const rowOf = (response, user) => response.body.people.find((person) => person.user_id === user.id)
+    || { completed: 0, overdue: 0, returns: 0, on_time_percent: null };
+  const review = (task, body) => api('post', tasksUrl(`/${task.id}/review`), pm).send(body);
+  // A task with a past due date as it would really exist: created while the date was still ahead.
+  const createEarlier = async (body) => {
+    const task = await createTask(body);
+    await db.query("UPDATE project_tasks SET created_at = now() - interval '60 days' WHERE id = $1", [task.id]);
+    return task;
+  };
+  const handOver = async (task) => {
+    await patchTask(worker, task, { status_id: statusByName['W toku'] });
+    await patchTask(worker, task, { status_id: statusByName['Do weryfikacji'] });
+  };
+
+  test('counts accepted tasks, punctuality with the hour, overdue tasks and returns per person', async () => {
+    const before = rowOf(await ranking(pm), worker);
+
+    const late = await createEarlier({ assignee_ids: [worker.id], end_date: isoDay(-2) });
+    await handOver(late);
+    await review(late, { decision: 'accept' });
+
+    const onTime = await createTask({ assignee_ids: [worker.id], end_date: isoDay(3), end_time: '12:00' });
+    await handOver(onTime);
+    await review(onTime, { decision: 'return', comment: 'Popraw' });
+    await patchTask(worker, onTime, { status_id: statusByName['Do weryfikacji'] });
+    await review(onTime, { decision: 'accept' });
+
+    await createEarlier({ assignee_ids: [worker.id], end_date: isoDay(-5) });
+
+    const response = await ranking(pm);
+    expect(response.status).toBe(200);
+    const after = rowOf(response, worker);
+    expect(after.display_name).toBeTruthy();
+    expect(after.completed - before.completed).toBe(2);
+    expect(after.overdue - before.overdue).toBe(1);
+    expect(after.returns - before.returns).toBe(1);
+    expect(after.on_time_percent).toBeGreaterThan(0);
+    expect(after.on_time_percent).toBeLessThan(100);
+    expect(after.on_time_sample - (before.on_time_sample ?? 0)).toBe(2);
+
+    // A period before any of it: nothing completed or returned then.
+    const earlier = rowOf(await ranking(pm, `from=${isoDay(-400)}&to=${isoDay(-300)}`), worker);
+    expect(earlier.completed).toBe(0);
+    expect(earlier.returns).toBe(0);
+  });
+
+  test('the picture of the period: finished on time and late, moved due dates, open and overdue, per project', async () => {
+    // Earlier tests may have left tasks behind: every number is checked as a change.
+    const before = (await ranking(pm)).body;
+    const beforeProject = before.project_rows.find((row) => row.id === project.id);
+    const beforeWorker = rowOf({ body: before }, worker);
+
+    const late = await createEarlier({ assignee_ids: [worker.id], end_date: isoDay(-2) });
+    await handOver(late);
+    await review(late, { decision: 'accept' });
+    const moved = await createEarlier({ assignee_ids: [worker.id], end_date: isoDay(-5) });
+    await patchTask(pm, moved, { end_date: isoDay(4), end_date_change_reason: 'Klient przesunął odbiór' });
+    await createEarlier({ assignee_ids: [worker.id], end_date: isoDay(-3) });
+
+    const { body } = await ranking(pm);
+    const change = (key) => body.summary[key] - before.summary[key];
+    expect(['completed', 'completed_on_time', 'completed_late', 'moved', 'moved_with_reason', 'overdue', 'open'].map(change))
+      .toEqual([1, 0, 1, 1, 1, 1, 2]);
+    expect(body.summary.average_days_late).toBeGreaterThan(1);
+    expect(body.summary.at_risk_threshold_days).toEqual(expect.any(Number));
+    expect(body.summary.previous).toMatchObject({ completed: 0, moved: 0 });
+
+    expect(body.weeks).toHaveLength(5);
+    const lateThisWeek = (data) => data.weeks.at(-1).late;
+    expect(lateThisWeek(body) - lateThisWeek(before)).toBe(1);
+
+    const projectRow = body.project_rows.find((row) => row.id === project.id);
+    expect(projectRow).toMatchObject({ key: project.key, name: project.name });
+    expect(projectRow.pm_names).toBeTruthy();
+    expect(projectRow.moved - beforeProject.moved).toBe(1);
+    expect(projectRow.overdue - beforeProject.overdue).toBe(1);
+    expect(projectRow.progress_percent).toBeGreaterThan(0);
+    expect(projectRow.progress_percent).toBeLessThan(100);
+
+    expect(body.deadline_moves[0]).toMatchObject({
+      task_id: moved.id, previous_end_date: isoDay(-5), new_end_date: isoDay(4), days_moved: 9,
+      reason: 'Klient przesunął odbiór', project_key: project.key,
+    });
+    const workerRow = rowOf({ body }, worker);
+    expect(workerRow.moved - (beforeWorker.moved ?? 0)).toBe(1);
+    expect(workerRow.open - (beforeWorker.open ?? 0)).toBe(2);
+  });
+
+  test('a due date that had already passed when the task was created is no deadline', async () => {
+    const before = (await ranking(pm)).body.summary;
+    const bornLate = await createTask({ assignee_ids: [worker.id], end_date: isoDay(-4) });
+    expect((await ranking(pm)).body.summary.overdue - before.overdue).toBe(0);
+
+    await handOver(bornLate);
+    await review(bornLate, { decision: 'accept' });
+    const after = (await ranking(pm)).body.summary;
+    expect(after.completed - before.completed).toBe(1);
+    expect(after.completed_late - before.completed_late).toBe(0);
+  });
+
+  test('the whole team sees it with names; an external account and a stranger do not', async () => {
+    await createEarlier({ assignee_ids: [worker.id], end_date: isoDay(-5) });
+    const forWorker = await ranking(worker);
+    expect(forWorker.status).toBe(200);
+    expect(forWorker.body.people.length).toBeGreaterThan(0);
+    expect(forWorker.body.projects).toEqual([{ id: project.id, key: project.key, name: project.name }]);
+    const otherProject = '00000000-0000-4000-8000-000000000000';
+    expect((await ranking(worker, `from=${isoDay(-40)}&to=${isoDay(1)}&project_id=${otherProject}`)).body.people).toEqual([]);
+
+    const forExternal = await ranking(external);
+    expect(forExternal.status).toBe(403);
+    expect(forExternal.body.code).toBe('RANKING_FORBIDDEN');
+
+    expect((await ranking(outsider)).body.people).toEqual([]);
+    expect((await ranking(pm, `from=${isoDay(1)}&to=${isoDay(-1)}`)).body.code).toBe('RANKING_PERIOD_INVALID');
+    expect((await ranking(pm, 'from=yesterday&to=today')).status).toBe(400);
+  });
+});
+
+describe('error codes', () => {
+  // The message stays as it is (not translated); the code is what the web and
+  // the mobile app turn into a text in the user's language.
+  test('what a person can run into carries a stable code next to the message', async () => {
+    const missing = await api('get', tasksUrl('/00000000-0000-4000-8000-000000000000'), pm);
+    expect(missing.status).toBe(404);
+    expect(missing.body).toMatchObject({ error: 'Nie znaleziono zadania', code: 'TASK_NOT_FOUND' });
+
+    const noTime = await api('post', tasksUrl(), pm).send({ name: 'X', end_time: '10:00' });
+    expect(noTime.body.code).toBe('TASK_TIME_NEEDS_DATE');
+
+    const notPm = await api('post', tasksUrl(), worker).send({ name: 'X' });
+    expect(notPm.status).toBe(403);
+    expect(notPm.body.code).toBe('TASK_CREATE_PM_ONLY');
+
+    const outsiderView = await api('get', `/api/projects/${project.id}`, outsider);
+    expect(outsiderView.body).toMatchObject({ code: 'PROJECT_NOT_FOUND' });
+  });
+});
+
 describe('hour of a task', () => {
   test('is optional, needs a due date and goes away with it', async () => {
     const created = await api('post', tasksUrl(), pm).send({ name: 'Spotkanie', end_date: '2031-03-10', end_time: '14:30' });
@@ -313,6 +540,61 @@ describe('hour of a task', () => {
 });
 
 describe('chat', () => {
+  test('a corrected message shows its earlier wording to the PM only; after 24 hours it cannot be changed', async () => {
+    const url = `/api/projects/${project.id}/messages`;
+    const posted = (await api('post', url, worker).send({ body: 'Wycena: 12 400 zł' })).body;
+    await api('patch', `${url}/${posted.id}`, worker).send({ body: 'Wycena: 14 900 zł' });
+
+    const find = async (user) => (await api('get', url, user)).body.find((message) => message.id === posted.id);
+    expect((await find(pm)).previous_versions).toEqual([
+      expect.objectContaining({ body: 'Wycena: 12 400 zł' }),
+    ]);
+    expect((await find(worker)).previous_versions).toBeUndefined();
+    expect((await find(reader)).previous_versions).toBeUndefined();
+
+    await db.query("UPDATE project_messages SET created_at = now() - interval '25 hours' WHERE id = $1", [posted.id]);
+    const late = await api('patch', `${url}/${posted.id}`, worker).send({ body: 'Za późno' });
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('CHAT_MESSAGE_TOO_OLD');
+    expect((await api('delete', `${url}/${posted.id}`, worker)).body.code).toBe('CHAT_MESSAGE_TOO_OLD');
+    await db.query('DELETE FROM project_messages WHERE id = $1', [posted.id]);
+  });
+
+  test('the author corrects an own message or takes it back; nobody else can', async () => {
+    const url = `/api/projects/${project.id}/messages`;
+    const { rows: [general] } = await db.query(
+      `INSERT INTO project_messages (tenant_id, project_id, author_id, body, created_at)
+       VALUES ($1, $2, $3, 'Spotkanie o 10', now() + interval '1 minute') RETURNING id`,
+      [tenantId, project.id, pm.id],
+    );
+    const unreadOf = async (user) => (await api('get', '/api/projects/unread-messages', user)).body.total;
+    const before = await unreadOf(worker);
+
+    const byOther = await api('patch', `${url}/${general.id}`, worker).send({ body: 'Zmiana' });
+    expect(byOther.status).toBe(403);
+    expect(byOther.body.code).toBe('CHAT_MESSAGE_NOT_OWN');
+
+    const edited = await api('patch', `${url}/${general.id}`, pm).send({ body: 'Spotkanie o 11' });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toMatchObject({ body: 'Spotkanie o 11', is_deleted: false });
+    expect(edited.body.edited_at).not.toBeNull();
+
+    expect((await api('delete', `${url}/${general.id}`, worker)).status).toBe(403);
+    expect((await api('delete', `${url}/${general.id}`, pm)).status).toBe(204);
+    const thread = (await api('get', url, worker)).body;
+    expect(thread.find((message) => message.id === general.id)).toMatchObject({ body: '', is_deleted: true });
+    expect(await unreadOf(worker)).toBe(before - 1);
+
+    // What it said before stays for whoever manages the project — and only for them.
+    const { rows: versions } = await db.query('SELECT body FROM project_message_versions WHERE message_id = $1', [general.id]);
+    expect(versions).toEqual([{ body: 'Spotkanie o 10' }]);
+
+    const again = await api('patch', `${url}/${general.id}`, pm).send({ body: 'Jeszcze raz' });
+    expect(again.status).toBe(404);
+    expect(again.body.code).toBe('CHAT_MESSAGE_NOT_FOUND');
+    await db.query('DELETE FROM project_messages WHERE id = $1', [general.id]);
+  });
+
   test('members talk in the project thread; a non-member cannot read it', async () => {
     const posted = await api('post', `/api/projects/${project.id}/messages`, reader).send({ body: 'Dzień dobry' });
     expect(posted.status).toBe(201);

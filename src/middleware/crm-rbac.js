@@ -359,7 +359,7 @@ function requireFeature(feature) {
       const tenantId = req.user?.tenant_id;
       if (!tenantId) return next(); // super admin / gold — brak ograniczeń
       if (!(await isFeatureEnabled(tenantId, feature))) {
-        return res.status(403).json({ error: `Moduł '${feature}' nie jest aktywny dla tego tenanta.` });
+        return res.status(403).json({ error: `Moduł '${feature}' nie jest aktywny dla tego tenanta.`, code: 'FEATURE_DISABLED' });
       }
 
       if (!USER_MANAGED_FEATURES.has(feature) || req.user.is_admin) return next();
@@ -370,7 +370,7 @@ function requireFeature(feature) {
         [req.user.id, feature, tenantId]
       );
       if (!grantRows.length || grantRows[0].granted !== true) {
-        return res.status(403).json({ error: `Brak dostępu do funkcji: ${feature}` });
+        return res.status(403).json({ error: `Brak dostępu do funkcji: ${feature}`, code: 'FEATURE_NOT_GRANTED' });
       }
       next();
     } catch (err) { next(err); }

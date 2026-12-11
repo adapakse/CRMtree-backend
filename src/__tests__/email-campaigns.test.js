@@ -204,7 +204,7 @@ describe('SendGrid settings', () => {
     expect((await put({ from_email: 'a@example.com', webhook_public_key: 'bm90IGEga2V5' })).status).toBe(400);
     expect((await put({ from_email: 'a@example.com', consent_key: 'marketing_comm' })).status).toBe(400);
     const bad = await put({ from_email: 'not-an-email' });
-    expect(bad.body).toEqual({ error: expect.any(String) });
+    expect(bad.body).toEqual({ error: expect.any(String), code: expect.any(String) });
   });
 
   it('does not show one tenant the settings of another', async () => {

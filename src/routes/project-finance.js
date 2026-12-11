@@ -30,6 +30,7 @@ const {
 } = require('../middleware/project-access');
 const projectFinanceService = require('../services/projectFinanceService');
 const { roundMoney } = require('../services/projectFinanceCalculations');
+const { errorBody } = require('../utils/httpError');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CURRENCY_RE = /^[A-Z]{3}$/;
@@ -48,7 +49,7 @@ router.use(
 );
 
 function sendServiceError(err, res, next) {
-  if (err.status) return res.status(err.status).json({ error: err.message });
+  if (err.status) return res.status(err.status).json(errorBody(err));
   return next(err);
 }
 

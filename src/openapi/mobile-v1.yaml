@@ -1284,6 +1284,51 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
 
+  /projects/{projectId}/messages/{messageId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [projects]
+      operationId: editProjectMessage
+      summary: The author corrects an own chat message (project chat or a task chat)
+      description: |
+        Errors carry a `code`: `CHAT_MESSAGE_NOT_OWN` (403), `CHAT_MESSAGE_NOT_FOUND`
+        (404, also once taken back), `CHAT_MESSAGE_LOCKED` (409 — the comment of a
+        task returned for revision cannot be changed), `CHAT_MESSAGE_TOO_OLD` (409 —
+        a message can be corrected or taken back only for 24 hours after it was written).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        '200':
+          description: The message as it now reads
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectMessage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProjectMessage
+      summary: The author takes an own chat message back
+      description: The message stays in the thread as an empty entry with `is_deleted` and stops counting as unread. Same error codes as the edit.
+      responses:
+        '204': { description: Taken back }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
   /projects/{projectId}/messages/read:
     parameters:
       - { $ref: '#/components/parameters/ProjectId' }
@@ -1484,6 +1529,44 @@ paths:
       responses:
         '200':
           description: The task after the change, with `permissions`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTask' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /projects/{projectId}/tasks/{taskId}/review:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/ProjectTaskId' }
+    post:
+      tags: [projects]
+      operationId: reviewProjectTask
+      summary: The project manager accepts a task waiting for review or returns it for revision
+      description: |
+        Only for a task whose status has `is_review` and only for a user with
+        `permissions.can_review` (the project manager, the tenant admin).
+        `accept` moves the task to the company's "done" status. `return`
+        needs a `comment`, moves the task back to work and writes the comment
+        into the task's chat (`kind: review_return`), which notifies the
+        assignees. Errors carry a `code`: `TASK_REVIEW_PM_ONLY` (403),
+        `TASK_NOT_IN_REVIEW` (409), `TASK_RETURN_COMMENT_REQUIRED` (400).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accept, return] }
+                comment: { type: string, nullable: true, maxLength: 4000, description: Required for `return` }
+      responses:
+        '200':
+          description: The task after the decision
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectTask' }
@@ -2552,6 +2635,7 @@ components:
         category: { type: string, enum: [todo, in_progress, done], description: 'Statuses only: the fixed meaning behind the company''s name' }
         sort_order: { type: integer }
         is_active: { type: boolean, description: Inactive items are kept so old tasks still show their name; do not offer them for new choices }
+        is_review: { type: boolean, description: 'Statuses only: a task in this status waits for the project manager to accept it or return it' }
 
     ProjectsConfig:
       type: object
@@ -2692,6 +2776,16 @@ components:
             type_id: { type: string, format: uuid, nullable: true }
             status_id: { type: string, format: uuid }
             status_category: { type: string, enum: [todo, in_progress, done] }
+            is_in_review: { type: boolean, description: The task waits for the project manager's decision }
+            return_count: { type: integer, description: How many times the project manager returned the task for revision }
+            last_return:
+              type: object
+              nullable: true
+              description: 'The latest return for revision; only in the answer for one task'
+              properties:
+                comment: { type: string }
+                reviewer_name: { type: string, nullable: true }
+                created_at: { type: string, format: date-time }
             priority_id: { type: string, format: uuid, nullable: true }
             start_date: { type: string, format: date, nullable: true }
             end_date: { type: string, format: date, nullable: true }
@@ -2715,6 +2809,7 @@ components:
                 can_edit_content: { type: boolean, description: 'Name, description, type, priority, dates, custom fields, reminder' }
                 can_edit_structure: { type: boolean, description: Parent task and assignees }
                 allowed_status_ids: { type: array, items: { type: string, format: uuid }, description: Statuses the user may move the task to from its current one }
+                can_review: { type: boolean, description: 'The user may accept the task or return it for revision (`POST …/review`)' }
 
     ProjectTaskCreate:
       type: object
@@ -3141,6 +3236,18 @@ components:
         created_at: { type: string, format: date-time }
         author_id: { type: string, format: uuid, nullable: true, description: Null once the author's account is deleted }
         author_name: { type: string, nullable: true }
+        edited_at: { type: string, format: date-time, nullable: true, description: Set once the author corrected the message }
+        is_deleted: { type: boolean, description: 'The author took the message back; `body` is then empty' }
+        previous_versions:
+          type: array
+          description: 'What the message said before each correction, oldest first. Sent only to whoever manages the project (PM, tenant admin)'
+          items:
+            type: object
+            properties:
+              body: { type: string }
+              written_at: { type: string, format: date-time }
+              replaced_at: { type: string, format: date-time }
+        kind: { type: string, nullable: true, description: '`review_return` — the comment of a task returned for revision; null for an ordinary message' }
         read_by:
           type: array
           description: The other people of the thread who have read the message
@@ -3204,4 +3311,6 @@ components:
         before_state: { type: object, nullable: true, additionalProperties: true, description: 'The changed fields under their API names, as they were; null for the creation' }
         after_state: { type: object, nullable: true, additionalProperties: true, description: The same fields after the change }
         end_date_change_reason: { type: string, nullable: true, description: 'Why the due date was moved, when the person said so' }
+        review_decision: { type: string, nullable: true, enum: [accepted, returned, null], description: Set when the change was the project manager's decision on a task waiting for review }
+        review_comment: { type: string, nullable: true, description: What the project manager wrote when returning the task }
         created_at: { type: string, format: date-time }

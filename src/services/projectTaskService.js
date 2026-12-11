@@ -29,6 +29,7 @@ const { resolveLocale } = require('../config/locales');
 const projectService = require('./projectService');
 const projectConfigService = require('./projectConfigService');
 const projectDeadlineService = require('./projectDeadlineService');
+const { httpError } = require('../utils/httpError');
 
 const CONTENT_FIELDS   = [
   'name', 'description', 'type_id', 'priority_id', 'start_date', 'end_date', 'end_time', 'custom_values',
@@ -53,7 +54,9 @@ const taskSelect = (deadlinePlaceholders) => `
          to_char(t.end_time, 'HH24:MI') AS end_time,
          t.parent_task_id, t.custom_values, t.created_by, t.created_at, t.updated_at,
          t.reminder_type, t.reminder_at,
-         s.category AS status_category,
+         s.category AS status_category, s.is_review AS is_in_review,
+         (SELECT COUNT(*)::int FROM project_task_reviews review
+           WHERE review.task_id = t.id AND review.decision = 'returned') AS return_count,
          ${projectDeadlineService.taskDeadlineColumns(deadlinePlaceholders)},
          COALESCE((
            SELECT json_agg(json_build_object('user_id', u.id, 'display_name', u.display_name)
@@ -64,12 +67,6 @@ const taskSelect = (deadlinePlaceholders) => `
          ), '[]'::json) AS assignees
   FROM project_tasks t
   JOIN project_task_statuses s ON s.id = t.status_id`;
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
 
 function seesOnlyAssignedTasks(actor) {
   return !actor.canManage && actor.membership?.role === 'external_participant';
@@ -149,13 +146,81 @@ async function getTask({ tenantId, project, taskId, actor }) {
   const task = await findVisibleTask({ projectId: project.id, taskId, actor });
   if (!task) return null;
   const isOpen = project.status === 'open';
+  const { rows: [lastReturn] } = await db.query(
+    `SELECT review.comment, review.created_at, u.display_name AS reviewer_name
+     FROM project_task_reviews review
+     LEFT JOIN users u ON u.id = review.reviewer_id
+     WHERE review.task_id = $1 AND review.decision = 'returned'
+     ORDER BY review.created_at DESC LIMIT 1`,
+    [task.id],
+  );
   return {
     ...task,
+    // What the manager wrote the last time the task came back for revision.
+    last_return: lastReturn || null,
     permissions: {
       can_edit_content:   isOpen && canEditContent(task, actor),
       can_edit_structure: isOpen && actor.canManage,
       allowed_status_ids: isOpen ? await listAllowedStatusIds(tenantId, task, actor) : [],
+      // Accepting or returning a task that waits for review is the PM's.
+      can_review:         isOpen && actor.canManage && task.is_in_review === true,
     },
+  };
+}
+
+// The status a reviewed task moves to: the first active "done" status when
+// accepted; when returned — the first active status of work in progress that
+// is not the review status itself (a company without one falls back to "to do").
+async function findStatusAfterReview(tenantId, decision) {
+  const { rows } = await db.query(
+    `SELECT id, category, is_review FROM project_task_statuses
+     WHERE tenant_id = $1 AND is_active ORDER BY sort_order, name`,
+    [tenantId],
+  );
+  const pick = (test) => rows.find(test)?.id || null;
+  if (decision === 'accept') return pick((status) => status.category === 'done');
+  return pick((status) => status.category === 'in_progress' && !status.is_review)
+    || pick((status) => status.category === 'todo');
+}
+
+/**
+ * The PM's decision on a task that waits for review. Accepting moves it to
+ * the final status (completed_at records the moment); returning needs a
+ * comment, moves it back to work and writes the comment into the task's chat,
+ * so the assignees are notified through the chat's own channels.
+ */
+async function reviewTask({ tenantId, project, taskId, actor, decision, comment }) {
+  const task = await findVisibleTask({ projectId: project.id, taskId, actor });
+  if (!task) throw httpError(404, 'Nie znaleziono zadania', 'TASK_NOT_FOUND');
+  if (!actor.canManage) throw httpError(403, 'Only the project manager reviews tasks', 'TASK_REVIEW_PM_ONLY');
+  if (!task.is_in_review) throw httpError(409, 'The task is not waiting for review', 'TASK_NOT_IN_REVIEW');
+  const reason = (comment || '').trim();
+  if (decision === 'return' && !reason) {
+    throw httpError(400, 'Returning a task needs a comment', 'TASK_RETURN_COMMENT_REQUIRED');
+  }
+  const nextStatusId = await findStatusAfterReview(tenantId, decision);
+  if (!nextStatusId) throw httpError(409, 'Brak skonfigurowanych statusów zadań', 'TASK_NO_STATUSES');
+
+  await db.transaction(async (client) => {
+    // The status condition makes two decisions sent at once end as one: the
+    // second finds the task already moved and changes nothing.
+    const { rowCount } = await client.query(
+      'UPDATE project_tasks SET status_id = $1, updated_at = now() WHERE id = $2 AND status_id = $3',
+      [nextStatusId, task.id, task.status_id],
+    );
+    if (!rowCount) throw httpError(409, 'The task is not waiting for review', 'TASK_NOT_IN_REVIEW');
+    await syncCompletedAt(client, task.id);
+    await client.query(
+      `INSERT INTO project_task_reviews (tenant_id, project_id, task_id, reviewer_id, decision, comment)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [tenantId, project.id, task.id, actor.user.id, decision === 'accept' ? 'accepted' : 'returned', reason || null],
+    );
+  });
+  return {
+    task,
+    before: { status_id: task.status_id },
+    after:  { status_id: nextStatusId },
+    comment: reason || null,
   };
 }
 
@@ -164,7 +229,7 @@ async function assertActiveDictionaryItem(table, tenantId, id, label) {
   const { rows } = await db.query(
     `SELECT 1 FROM ${table} WHERE id = $1 AND tenant_id = $2 AND is_active`, [id, tenantId],
   );
-  if (!rows.length) throw httpError(400, `Nieznana lub nieaktywna pozycja słownika: ${label}`);
+  if (!rows.length) throw httpError(400, `Nieznana lub nieaktywna pozycja słownika: ${label}`, 'TASK_DICTIONARY_ITEM_INVALID');
 }
 
 async function assertAssigneesAreMembers(projectId, assigneeIds) {
@@ -174,13 +239,13 @@ async function assertAssigneesAreMembers(projectId, assigneeIds) {
     [projectId, assigneeIds],
   );
   if (rows.length !== new Set(assigneeIds).size) {
-    throw httpError(400, 'Zadanie można przypisać tylko członkom projektu');
+    throw httpError(400, 'Zadanie można przypisać tylko członkom projektu', 'TASK_ASSIGNEES_NOT_MEMBERS');
   }
 }
 
 async function assertValidParent({ projectId, taskId, parentTaskId }) {
   if (!parentTaskId) return;
-  if (parentTaskId === taskId) throw httpError(400, 'Zadanie nie może być własnym zadaniem nadrzędnym');
+  if (parentTaskId === taskId) throw httpError(400, 'Zadanie nie może być własnym zadaniem nadrzędnym', 'TASK_PARENT_SELF');
   const { rows: ancestors } = await db.query(
     `WITH RECURSIVE chain AS (
        SELECT id, parent_task_id, project_id FROM project_tasks WHERE id = $1
@@ -193,10 +258,10 @@ async function assertValidParent({ projectId, taskId, parentTaskId }) {
   );
   const parent = ancestors.find((row) => row.id === parentTaskId);
   if (!parent || parent.project_id !== projectId) {
-    throw httpError(400, 'Zadanie nadrzędne musi należeć do tego samego projektu');
+    throw httpError(400, 'Zadanie nadrzędne musi należeć do tego samego projektu', 'TASK_PARENT_OTHER_PROJECT');
   }
   if (taskId && ancestors.some((row) => row.id === taskId)) {
-    throw httpError(400, 'Zadanie nadrzędne nie może być podzadaniem tego zadania');
+    throw httpError(400, 'Zadanie nadrzędne nie może być podzadaniem tego zadania', 'TASK_PARENT_IS_SUBTASK');
   }
 }
 
@@ -205,7 +270,7 @@ function isEmptyValue(value) {
 }
 
 function cleanCustomValue(field, value) {
-  const invalid = () => httpError(400, `Nieprawidłowa wartość pola „${field.name}”`);
+  const invalid = () => httpError(400, `Nieprawidłowa wartość pola „${field.name}”`, 'TASK_FIELD_INVALID', { name: field.name });
   switch (field.field_type) {
     case 'text':
       if (typeof value !== 'string' || value.length > MAX_TEXT_VALUE_LENGTH) throw invalid();
@@ -245,18 +310,18 @@ function mergeCustomValues(projectFields, existing, submitted) {
   const missing = projectFields.find(
     (field) => field.is_required && isEmptyValue(merged[field.field_definition_id]),
   );
-  if (missing) throw httpError(400, `Pole „${missing.name}” jest wymagane`);
+  if (missing) throw httpError(400, `Pole „${missing.name}” jest wymagane`, 'TASK_FIELD_REQUIRED', { name: missing.name });
   return merged;
 }
 
 function assertDateOrder(startDate, endDate) {
   if (startDate && endDate && endDate < startDate) {
-    throw httpError(400, 'Data zakończenia nie może być wcześniejsza niż data początku');
+    throw httpError(400, 'Data zakończenia nie może być wcześniejsza niż data początku', 'END_DATE_BEFORE_START');
   }
 }
 
 function assertTimeHasDate(endDate, endTime) {
-  if (endTime && !endDate) throw httpError(400, 'The hour of a task needs a due date');
+  if (endTime && !endDate) throw httpError(400, 'The hour of a task needs a due date', 'TASK_TIME_NEEDS_DATE');
 }
 
 async function findDefaultStatusId(tenantId) {
@@ -269,7 +334,7 @@ async function findDefaultStatusId(tenantId) {
      LIMIT 1`,
     [tenantId],
   );
-  if (!status) throw httpError(409, 'Brak skonfigurowanych statusów zadań');
+  if (!status) throw httpError(409, 'Brak skonfigurowanych statusów zadań', 'TASK_NO_STATUSES');
   return status.id;
 }
 
@@ -278,7 +343,7 @@ async function findDefaultStatusId(tenantId) {
 // when the reminder settings or the due date changed.
 async function applyReminder(client, taskId, reminderType, customReminderAt) {
   if (reminderType === 'custom' && !customReminderAt) {
-    throw httpError(400, 'Własne przypomnienie wymaga daty');
+    throw httpError(400, 'Własne przypomnienie wymaga daty', 'TASK_REMINDER_NEEDS_DATE');
   }
   await client.query(
     `UPDATE project_tasks
@@ -321,7 +386,7 @@ async function replaceAssignees(client, tenantId, taskId, assigneeIds) {
 }
 
 async function createTask({ tenantId, project, actor, input }) {
-  if (!actor.canManage) throw httpError(403, 'Zadania zakłada PM projektu');
+  if (!actor.canManage) throw httpError(403, 'Zadania zakłada PM projektu', 'TASK_CREATE_PM_ONLY');
 
   const assigneeIds = input.assignee_ids || [];
   const statusId = input.status_id || await findDefaultStatusId(tenantId);
@@ -369,20 +434,20 @@ async function assertStatusChangeAllowed({ tenantId, task, actor, nextStatusId }
   if (actor.canManage) return;
   const allowed = await listAllowedStatusIds(tenantId, task, actor);
   if (!allowed.includes(nextStatusId)) {
-    throw httpError(403, 'Twoja rola nie pozwala na tę zmianę statusu');
+    throw httpError(403, 'Twoja rola nie pozwala na tę zmianę statusu', 'TASK_STATUS_CHANGE_FORBIDDEN');
   }
 }
 
 async function updateTask({ tenantId, project, actor, taskId, changes }) {
   const task = await findVisibleTask({ projectId: project.id, taskId, actor });
-  if (!task) throw httpError(404, 'Nie znaleziono zadania');
+  if (!task) throw httpError(404, 'Nie znaleziono zadania', 'TASK_NOT_FOUND');
 
   const has = (field) => changes[field] !== undefined;
   if (STRUCTURE_FIELDS.some(has) && !actor.canManage) {
-    throw httpError(403, 'Zadanie nadrzędne i przypisane osoby zmienia PM projektu');
+    throw httpError(403, 'Zadanie nadrzędne i przypisane osoby zmienia PM projektu', 'TASK_STRUCTURE_PM_ONLY');
   }
   if (CONTENT_FIELDS.some(has) && !canEditContent(task, actor)) {
-    throw httpError(403, 'Brak uprawnień do edycji tego zadania');
+    throw httpError(403, 'Brak uprawnień do edycji tego zadania', 'TASK_EDIT_FORBIDDEN');
   }
 
   const isStatusChange = has('status_id') && changes.status_id !== task.status_id;
@@ -482,7 +547,9 @@ async function updateTask({ tenantId, project, actor, taskId, changes }) {
 async function listTaskHistory({ tenantId, taskId }) {
   const { rows } = await db.query(
     `SELECT id, user_name, action, before_state, after_state, created_at,
-            metadata->>'end_date_change_reason' AS end_date_change_reason
+            metadata->>'end_date_change_reason' AS end_date_change_reason,
+            metadata->>'review_decision' AS review_decision,
+            metadata->>'review_comment' AS review_comment
      FROM audit_logs
      WHERE tenant_id = $1 AND metadata->>'task_id' = $2
      ORDER BY created_at DESC
@@ -537,6 +604,7 @@ module.exports = {
   getTask,
   createTask,
   updateTask,
+  reviewTask,
   listTaskHistory,
   notifyNewAssignees,
 };
