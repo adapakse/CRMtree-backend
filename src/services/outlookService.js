@@ -512,6 +512,7 @@ async function mapGraphMessage(userId, m) {
     threadId:        m.conversationId,
     subject:         m.subject || "",
     from:            m.from?.emailAddress?.address || "",
+    fromName:        m.from?.emailAddress?.name || "",
     to:              (m.toRecipients || []).map(r => r.emailAddress?.address).join(", "),
     cc:              (m.ccRecipients || []).map(r => r.emailAddress?.address).join(", "),
     date:            m.receivedDateTime,
@@ -521,7 +522,17 @@ async function mapGraphMessage(userId, m) {
     quotedBody,
     messageIdHeader: m.internetMessageId || "",
     attachments,
+    headers:         toHeaderMap(m.internetMessageHeaders),
   };
+}
+
+// Graph returns headers only when asked for (getMessage); lowercase names like Gmail's.
+function toHeaderMap(internetMessageHeaders) {
+  const headers = {};
+  for (const header of internetMessageHeaders || []) {
+    if (header?.name) headers[header.name.toLowerCase()] = header.value;
+  }
+  return headers;
 }
 
 // ── Fetch thread messages (all messages in a conversation) ────────────────────
@@ -546,7 +557,7 @@ async function getThread(userId, conversationId) {
 
 // ── Fetch a single message (parsed) ───────────────────────────────────────────
 async function getMessage(userId, messageId) {
-  const select = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,body,hasAttachments,internetMessageId,conversationId,isDraft";
+  const select = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,body,hasAttachments,internetMessageId,conversationId,isDraft,internetMessageHeaders";
   const res    = await graphFetch(userId, `/me/messages/${messageId}?$select=${select}`);
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -661,6 +672,25 @@ async function getNewMessages(userId) {
   return { deltaLink, newMessages: messages };
 }
 
+// One page of Inbox messages received since `since`, newest first — for the
+// initial import of the Inbox module (services/mailboxBackfillService.js).
+// The cursor is Graph's own @odata.nextLink.
+async function listInboxMessagesSince(userId, { since, cursor = null, pageSize }) {
+  const firstPage = "/me/mailFolders/inbox/messages"
+    + `?$filter=${encodeURIComponent(`receivedDateTime ge ${new Date(since).toISOString()}`)}`
+    + `&$orderby=${encodeURIComponent("receivedDateTime desc")}&$select=id&$top=${pageSize}`;
+  const res = await graphFetch(userId, cursor || firstPage);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Outlook inbox listing failed: ${err.error?.message || res.status}`);
+  }
+  const data = await res.json();
+  return {
+    items:      (data.value || []).map(m => ({ id: m.id })),
+    nextCursor: data["@odata.nextLink"] || null,
+  };
+}
+
 module.exports = {
   makeOAuthState,
   parseOAuthState,
@@ -674,4 +704,5 @@ module.exports = {
   getAttachmentBuffer,
   getNewMessages,
   initDeltaLink,
+  listInboxMessagesSince,
 };

@@ -241,6 +241,7 @@ app.use('/api/crm/churn',        crmChurnRoutes);
 app.use('/api/crm/documents',    crmDocumentsRoutes);
 app.use('/api/crm/consents',     crmConsentsRoutes);
 app.use('/api/crm/email-campaigns', crmEmailCampaignsRoutes);
+app.use('/api/crm/inbox',    require('./routes/crm-inbox'));
 app.use('/api/crm/google-ads', crmGoogleAdsRoutes);
 app.use('/api/crm/mcp',      crmMcpRoutes);
 app.use('/api/mcp',          mcpRoutes);
@@ -258,6 +259,7 @@ app.use('/api/projects',             projectRoutes);
 app.use('/api/admin/project-config', adminProjectConfigRoutes);
 app.use('/api/admin/field-definitions', adminFieldDefinitionRoutes);
 app.use('/api/admin/ksef',           adminKsefRoutes);
+app.use('/api/admin/inbox',          require('./routes/admin-inbox'));
 app.use('/api/ksef',                 ksefRoutes);
 
 // ─── Workflow global endpoints ─────────────────────────────

@@ -21,6 +21,8 @@ const { logEmailMode } = require("./utils/email");
 const { startCrmHoldExpiryJob } = require("./jobs/crm-hold-expiry");
 const { startExchangeRatesSyncJob } = require("./jobs/exchange-rates-sync");
 const { startKsefSyncJob } = require("./jobs/ksef-sync");
+const { startMailboxRetentionJob } = require("./jobs/mailbox-retention");
+const { startMailboxBackfillJob } = require("./jobs/mailbox-backfill");
 
 async function start() {
   // ─── Startup security checks ──────────────────────────────
@@ -62,6 +64,8 @@ async function start() {
     startCrmHoldExpiryJob();
     startExchangeRatesSyncJob();
     startKsefSyncJob();
+    startMailboxRetentionJob();
+    startMailboxBackfillJob();
   });
 
   // ─── Graceful shutdown ────────────────────────────────────
