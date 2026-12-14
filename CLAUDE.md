@@ -168,6 +168,7 @@ listą jego plików w `paths:` i dopisz go poniżej.
 - `.claude/rules/projekty-baza-i-pliki.md` — Projekty: baza danych i kluczowe pliki
 - `.claude/rules/projekty-czat.md` — Projekty: czat i powiadomienia push
 - `.claude/rules/kursy-nbp.md` — kursy walut NBP
+- `.claude/rules/skrzynka.md` — Skrzynka (moduł `email_inbox`): prywatna skrzynka handlowca, lead z maila
 - `.claude/rules/i18n.md` — wielojęzyczność
 - `.claude/rules/standardy-kodu.md` — standardy kodu i język komunikatów API
 

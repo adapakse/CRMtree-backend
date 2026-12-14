@@ -618,6 +618,8 @@ async function getMessage(userId, messageId, folderId = null) {
     isOutgoing:      userEmail !== '' && normalizeEmailAddr(details.fromAddress) === userEmail,
     messageIdHeader: String(details.messageId || messageId),
     attachments,
+    // Zoho addresses a message by folder + id; the Inbox index keeps both.
+    folderId:        String(resolvedFolderId),
   };
 }
 
@@ -777,6 +779,34 @@ async function getNewMessages(userId) {
   return { newMessages };
 }
 
+// One page of Inbox messages received since `since`, newest first — for the
+// initial import of the Inbox module (services/mailboxBackfillService.js).
+// Zoho pages by position, so the cursor is the 1-based start index.
+async function listInboxMessagesSince(userId, { since, cursor = null, pageSize }) {
+  const { accessToken, row } = await getTokenRow(userId);
+  const mailBase  = getMailBase(row.accounts_server);
+  const accountId = row.zoho_account_id;
+  const folderId  = await getInboxFolderId(mailBase, accountId, accessToken);
+  const start     = Number(cursor) || 1;
+
+  const res = await fetch(
+    `${mailBase}/accounts/${accountId}/messages/view?folderId=${encodeURIComponent(folderId)}&sortBy=date&sortorder=false&limit=${pageSize}&start=${start}`,
+    { headers: { Authorization: `Zoho-oauthtoken ${accessToken}` } },
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Zoho messages/view failed: ${err.data?.errorMessage || res.status}`);
+  }
+  const page    = (await res.json()).data || [];
+  const sinceMs = new Date(since).getTime();
+  const inRange = page.filter(m => parseInt(m.receivedTime, 10) >= sinceMs);
+  const hasMore = page.length === pageSize && inRange.length === page.length;
+  return {
+    items:      inRange.map(m => ({ id: m.messageId, folderId: m.folderId || folderId })),
+    nextCursor: hasMore ? String(start + pageSize) : null,
+  };
+}
+
 module.exports = {
   makeOAuthState,
   parseOAuthState,
@@ -789,4 +819,5 @@ module.exports = {
   getMessage,
   getAttachmentBuffer,
   getNewMessages,
+  listInboxMessagesSince,
 };
