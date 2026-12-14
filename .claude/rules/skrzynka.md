@@ -25,7 +25,14 @@ od nadawców, których nie ma w CRM — z nich jednym kliknięciem powstaje lead
 - **Moduł dodatkowo płatny:** flaga `email_inbox` w `tenant_features`, migracja 0357 wstawia każdej
   firmie jawne `FALSE` (brak wiersza liczy się jako „włączone”). Włącza super admin.
 - **Nadawca z firmy, która już jest w CRM** (ta sama domena w leadach, kontaktach lub partnerach):
-  tworzenie leada jest blokowane (409 `MAILBOX_SENDER_ALREADY_IN_CRM`) ze wskazaniem właściciela.
+  mail sam przypina się do tego rekordu — w Skrzynce i na karcie (decyzja Adama, 2026-12-14),
+  na bieżąco i przy pierwszym pobraniu. Warunek: domenę ma dokładnie jeden lead lub partner; gdy
+  kilka, nic nie zgadujemy i mail zostaje „od nieznanego”. Dopasowanie procesorów po dokładnym
+  adresie i wątku zostaje bez zmian. Maile pominięte (newsletter, blokowani) i wewnętrzne nie są
+  przypinane po domenie.
+- Gdy mail mimo to jest „od nieznanego”, a firma jest w CRM (kilka rekordów na domenie, rekord
+  założony później): tworzenie leada jest blokowane (409 `MAILBOX_SENDER_ALREADY_IN_CRM`) ze
+  wskazaniem właściciela.
   Identyfikator rekordu dostaje tylko ten, kto może na nim pracować (`can_link`). Darmowe domeny
   (gmail.com itd.) nigdy nie liczą się jako „ta sama firma”.
 - **Retencja:** maile niepowiązane (`unknown`, `ignored`, `dismissed`, `internal`) są kasowane po N
@@ -51,9 +58,13 @@ od nadawców, których nie ma w CRM — z nich jednym kliknięciem powstaje lead
   `POST /api/crm/leads` i skrzynka.
 - `mailboxBackfillService.js` + `jobs/mailbox-backfill.js` (co minutę): kolejkuje każdą podłączoną
   skrzynkę firmy z modułem, która nie ma wiersza w `mailbox_backfills`, i pobiera po 4 strony × 25
-  maili na przebieg, zapisując kursor. Pobranie wstecz pisze tylko do indeksu — nie uruchamia
-  procesorów, więc karta leada nie dostaje starych maili jako nowych. Znany nadawca jest w indeksie
-  oznaczany jako powiązany; zaimportowane maile są od razu „przeczytane”.
+  maili na przebieg, zapisując kursor. Pobranie wstecz nie uruchamia procesorów. Mail znanego
+  nadawcy (dokładny adres, potem jedyny rekord domeny) trafia na kartę leada lub partnera jako
+  aktywność `email` — od razu „przeczytana”, tak jak wiersz indeksu, żeby stara poczta nie
+  wyglądała na nową.
+- Przypinanie po domenie robi `mailboxIndexService` po zapisaniu wiersza indeksu:
+  `mailboxService.findSingleSenderDomainRecord` + `attachSenderToRecord` (ta sama ścieżka co
+  ręczne „Podepnij do…”, bez dodawania osoby kontaktowej).
 - `jobs/mailbox-retention.js` (co godzinę) kasuje przeterminowane wiersze.
 - Powiązany rekord poza zakresem czytelnika: lista i podgląd mówią tylko „powiązany”
   (`is_linked_record_hidden`), bez identyfikatora i nazwy.

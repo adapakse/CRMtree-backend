@@ -4,7 +4,8 @@
 // called: outlookService.listInboxMessagesSince / getMessage are replaced.
 //  - a connected mailbox of a tenant with the module is queued once, with the tenant's range,
 //  - the import is paged and resumes from the stored cursor,
-//  - imported history is read, a known sender is linked in the index only (no activity),
+//  - imported history is read; a known sender (exact address, or the only record of
+//    the sender's company domain) is linked and the mail goes onto the record's card,
 //  - a failed page keeps its cursor; a disconnected mailbox drops out of the queue.
 
 const db = require('../config/database');
@@ -25,6 +26,7 @@ async function cleanup() {
   await db.query('DELETE FROM mailbox_backfills WHERE tenant_id = ANY($1)', [ids]);
   await db.query('DELETE FROM mailbox_messages WHERE tenant_id = ANY($1)', [ids]);
   await db.query('DELETE FROM user_outlook_tokens WHERE tenant_id = ANY($1)', [ids]);
+  await db.query('DELETE FROM crm_email_message_reads WHERE tenant_id = ANY($1)', [ids]);
   await db.query('DELETE FROM crm_lead_activities WHERE tenant_id = ANY($1)', [ids]);
   await db.query('DELETE FROM crm_leads WHERE tenant_id = ANY($1)', [ids]);
   await db.query('DELETE FROM users WHERE email LIKE $1', [`%${DOMAIN}`]);
@@ -160,22 +162,71 @@ describe('importing', () => {
     expect(total).toBe(perPass + 5);
   });
 
-  test('a known sender is linked in the index and the lead card gets no activity', async () => {
-    const { rows: [lead] } = await db.query(
-      `INSERT INTO crm_leads (company, email, stage, assigned_to, created_by, tenant_id)
-       VALUES ('Stały Klient', 'jan@staly-klient.pl', 'new', $1, $1, $2) RETURNING id`,
-      [userId, tenantId],
-    );
+  const addLead = async (company, email) => (await db.query(
+    `INSERT INTO crm_leads (company, email, stage, assigned_to, created_by, tenant_id)
+     VALUES ($1, $2, 'new', $3, $3, $4) RETURNING id`,
+    [company, email, userId, tenantId],
+  )).rows[0];
+  const loadIndex = async () => (await db.query(
+    'SELECT classification, lead_id FROM mailbox_messages WHERE mailbox_user_id = $1', [userId],
+  )).rows;
+  const loadActivities = async (leadId) => (await db.query(
+    'SELECT type, is_read, mailbox_user_id FROM crm_lead_activities WHERE lead_id = $1', [leadId],
+  )).rows;
+
+  test('a known sender is linked and the mail goes onto the lead card, already read', async () => {
+    const lead = await addLead('Stały Klient', 'jan@staly-klient.pl');
     fakeMailbox(1, { sender: () => 'Jan <JAN@staly-klient.pl>' });
 
     await mailboxBackfillService.runPendingBackfills();
 
-    const { rows } = await db.query(
-      'SELECT classification, lead_id FROM mailbox_messages WHERE mailbox_user_id = $1', [userId],
-    );
-    expect(rows).toEqual([{ classification: 'matched', lead_id: lead.id }]);
-    const { rows: activities } = await db.query('SELECT id FROM crm_lead_activities WHERE lead_id = $1', [lead.id]);
-    expect(activities).toEqual([]);
+    expect(await loadIndex()).toEqual([{ classification: 'matched', lead_id: lead.id }]);
+    expect(await loadActivities(lead.id)).toEqual([{ type: 'email', is_read: true, mailbox_user_id: userId }]);
+  });
+
+  test('a new person from the company domain of the only matching lead is linked to it', async () => {
+    const lead = await addLead('Firma Domenowa', 'biuro@firma-domenowa.pl');
+    fakeMailbox(1, { sender: () => 'Nowa Osoba <nowa.osoba@firma-domenowa.pl>' });
+
+    await mailboxBackfillService.runPendingBackfills();
+
+    expect(await loadIndex()).toEqual([{ classification: 'matched', lead_id: lead.id }]);
+    expect(await loadActivities(lead.id)).toHaveLength(1);
+  });
+
+  test('live mail from a new person of a known company is linked as unread, on the lead card too', async () => {
+    const lead = await addLead('Firma Na Żywo', 'biuro@firma-na-zywo.pl');
+    const { rows: [mailbox] } = await db.query('SELECT email FROM user_outlook_tokens WHERE user_id = $1', [userId]);
+
+    await require('../services/mailboxIndexService').indexIncomingMessage({
+      provider: 'outlook',
+      msg: { id: 'live-1', threadId: 'live-thread-1', from: 'Nowa Osoba <nowa@firma-na-zywo.pl>', subject: 'Pytanie', snippet: 'Dzień dobry' },
+      tenantId, userId, mailboxEmail: mailbox.email,
+    });
+
+    expect(await loadIndex()).toEqual([{ classification: 'matched', lead_id: lead.id }]);
+    expect(await loadActivities(lead.id)).toEqual([{ type: 'email', is_read: false, mailbox_user_id: userId }]);
+  });
+
+  test('a domain used by two leads is not linked — the owner picks the record', async () => {
+    const first = await addLead('Dwie Firmy A', 'a@dwie-firmy.pl');
+    const second = await addLead('Dwie Firmy B', 'b@dwie-firmy.pl');
+    fakeMailbox(1, { sender: () => 'Ktoś <ktos@dwie-firmy.pl>' });
+
+    await mailboxBackfillService.runPendingBackfills();
+
+    expect(await loadIndex()).toEqual([{ classification: 'unknown', lead_id: null }]);
+    expect([...await loadActivities(first.id), ...await loadActivities(second.id)]).toEqual([]);
+  });
+
+  test('a free mailbox domain never links a stranger to a lead', async () => {
+    const lead = await addLead('Osoba Prywatna', 'ktos@gmail.com');
+    fakeMailbox(1, { sender: () => 'Inna Osoba <inna.osoba@gmail.com>' });
+
+    await mailboxBackfillService.runPendingBackfills();
+
+    expect(await loadIndex()).toEqual([{ classification: 'unknown', lead_id: null }]);
+    expect(await loadActivities(lead.id)).toEqual([]);
   });
 
   test('one unreadable message is skipped, the rest is imported', async () => {

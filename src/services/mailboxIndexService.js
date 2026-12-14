@@ -7,6 +7,11 @@
 // the lead/partner card keeps working exactly as before: whether a message is
 // "matched" is read back from the activities the processors wrote.
 //
+// A sender the processors did not link but who belongs to a company already in
+// CRM is linked here (decision of Adam, 2026-12-14): the only lead or partner
+// using the sender's company domain gets the message on its card. Imported
+// history is linked the same way, by exact address first.
+//
 // Indexing is best-effort: a failure here is logged and never breaks the sync.
 // Message subjects, addresses and content are never logged.
 
@@ -14,6 +19,7 @@ const { pool } = require('../config/database');
 const { isFeatureEnabled } = require('../middleware/crm-rbac');
 const { parseEmailHeader } = require('./emailContactSync');
 const { CLASSIFICATIONS, classifyMessage, splitAddress } = require('./mailboxClassifier');
+const mailboxService = require('./mailboxService');
 
 const FEATURE = 'email_inbox';
 const SNIPPET_LENGTH = 300;
@@ -64,7 +70,7 @@ async function findSenderMatch(senderEmail, tenantId) {
      LIMIT 1`,
     [senderEmail, tenantId],
   );
-  if (lead) return { leadId: lead.id, partnerId: null };
+  if (lead) return { recordType: mailboxService.RECORD_TYPES.LEAD, recordId: lead.id };
   const { rows: [partner] } = await pool.query(
     `SELECT p.id FROM crm_partners p
      WHERE p.tenant_id = $2
@@ -73,7 +79,20 @@ async function findSenderMatch(senderEmail, tenantId) {
      LIMIT 1`,
     [senderEmail, tenantId],
   );
-  return { leadId: null, partnerId: partner?.id || null };
+  return partner ? { recordType: mailboxService.RECORD_TYPES.PARTNER, recordId: partner.id } : null;
+}
+
+/**
+ * The record a not-yet-linked message belongs to: the sender's exact address
+ * for imported history (live mail was already checked by its processor), then
+ * the single record of the sender's company domain. Mail the classifier set
+ * aside (newsletters, blocked senders, colleagues) is never linked by domain.
+ */
+async function findRecordOfSender({ fromEmail, tenantId, classification, isBackfill }) {
+  const exactMatch = isBackfill ? await findSenderMatch(fromEmail, tenantId) : null;
+  if (exactMatch) return exactMatch;
+  if (classification !== CLASSIFICATIONS.UNKNOWN) return null;
+  return mailboxService.findSingleSenderDomainRecord(pool, tenantId, fromEmail);
 }
 
 async function writeIndexRow({ provider, msg, tenantId, userId, mailboxEmail, isBackfill = false }) {
@@ -87,12 +106,7 @@ async function writeIndexRow({ provider, msg, tenantId, userId, mailboxEmail, is
     findThreadMatch(msg.threadId, tenantId),
     loadBlocklist(userId),
   ]);
-  // Imported history never went through a processor, so a known sender is
-  // recognised here — in the index only, the lead/partner card is not touched.
-  const isThreadMatched = Boolean(threadMatch.leadId || threadMatch.partnerId);
-  const { leadId, partnerId } = isBackfill && !isThreadMatched
-    ? await findSenderMatch(fromEmail, tenantId)
-    : threadMatch;
+  const { leadId, partnerId } = threadMatch;
   const classification = classifyMessage({
     fromEmail,
     mailboxEmail,
@@ -126,6 +140,10 @@ async function writeIndexRow({ provider, msg, tenantId, userId, mailboxEmail, is
       isBackfill,
     ],
   );
+  if (rowCount > 0 && classification !== CLASSIFICATIONS.MATCHED) {
+    const record = await findRecordOfSender({ fromEmail, tenantId, classification, isBackfill });
+    if (record) await mailboxService.attachSenderToRecord({ userId, tenantId, fromEmail, ...record });
+  }
   return rowCount > 0;
 }
 

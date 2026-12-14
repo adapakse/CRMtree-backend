@@ -10,8 +10,9 @@
 //  - The index holds metadata only. Content and attachments are fetched live
 //    from the provider when a message is opened.
 //  - A sender whose company domain already belongs to a lead or partner of the
-//    tenant never becomes a second lead: creation is blocked and the answer
-//    says who owns the existing record.
+//    tenant never becomes a second lead. When exactly one record uses the
+//    domain, the sync links the message to it by itself (mailboxIndexService);
+//    otherwise creation is blocked and the answer says who owns the record.
 //  - Linking a sender (new lead, existing lead, existing partner) moves ALL of
 //    that sender's indexed messages of this mailbox onto the record as 'email'
 //    activities — one activity per thread, like the processors write them — so
@@ -234,13 +235,8 @@ async function getMessage(messageId, userId, canViewOwner) {
  * domain (main address or a contact). Free mailbox domains never match —
  * two strangers on gmail.com are not the same company.
  */
-async function findExistingSenderRecord(queryable, tenantId, fromEmail) {
-  const { domain } = splitAddress(fromEmail);
-  if (!domain || isFreeEmailDomain(domain)) return null;
-  const domainPattern = `%@${domain.replace(/[\\%_]/g, '\\$&')}`;
-  const { rows: [existing] } = await queryable.query(
-    `SELECT found.record_type, found.record_id, found.company, found.owner_id, u.display_name AS owner_name
-     FROM (
+// Every lead and partner of the tenant ($1) with an address in the domain ($2), main address or a contact.
+const SENDER_DOMAIN_RECORDS_SQL = `
        SELECT 'lead' AS record_type, l.id::text AS record_id, l.company, l.assigned_to AS owner_id, 1 AS priority
          FROM crm_leads l WHERE l.tenant_id = $1 AND LOWER(l.email) LIKE $2
        UNION ALL
@@ -253,7 +249,20 @@ async function findExistingSenderRecord(queryable, tenantId, fromEmail) {
        UNION ALL
        SELECT 'partner', p.id::text, p.company, p.manager_id, 4
          FROM crm_partner_contacts c JOIN crm_partners p ON p.id = c.partner_id AND p.tenant_id = $1
-        WHERE LOWER(c.email) LIKE $2
+        WHERE LOWER(c.email) LIKE $2`;
+
+function companyDomainPattern(fromEmail) {
+  const { domain } = splitAddress(fromEmail);
+  if (!domain || isFreeEmailDomain(domain)) return null;
+  return `%@${domain.replace(/[\\%_]/g, '\\$&')}`;
+}
+
+async function findExistingSenderRecord(queryable, tenantId, fromEmail) {
+  const domainPattern = companyDomainPattern(fromEmail);
+  if (!domainPattern) return null;
+  const { rows: [existing] } = await queryable.query(
+    `SELECT found.record_type, found.record_id, found.company, found.owner_id, u.display_name AS owner_name
+     FROM (${SENDER_DOMAIN_RECORDS_SQL}
      ) found
      LEFT JOIN users u ON u.id = found.owner_id
      ORDER BY found.priority
@@ -261,6 +270,23 @@ async function findExistingSenderRecord(queryable, tenantId, fromEmail) {
     [tenantId, domainPattern],
   );
   return existing || null;
+}
+
+/**
+ * The one lead or partner that uses the sender's company domain. Null when
+ * there is none or when several records share the domain — then the mailbox
+ * owner picks the record, the sync never guesses.
+ */
+async function findSingleSenderDomainRecord(queryable, tenantId, fromEmail) {
+  const domainPattern = companyDomainPattern(fromEmail);
+  if (!domainPattern) return null;
+  const { rows } = await queryable.query(
+    `SELECT DISTINCT found.record_type, found.record_id FROM (${SENDER_DOMAIN_RECORDS_SQL}
+     ) found
+     LIMIT 2`,
+    [tenantId, domainPattern],
+  );
+  return rows.length === 1 ? { recordType: rows[0].record_type, recordId: rows[0].record_id } : null;
 }
 
 // `canOperateForOwner(ownerId)` is the caller's write scope (own records, manager's group, substitutions).
@@ -437,6 +463,14 @@ async function addSenderAsContact(client, { target, tenantId, fromEmail, fromNam
   );
 }
 
+/**
+ * Automatic link made by the sync for a sender it recognised (decision of Adam,
+ * 2026-12-14): the sender's messages of this mailbox go onto the record's card.
+ */
+function attachSenderToRecord({ userId, tenantId, fromEmail, recordType, recordId }) {
+  return db.transaction((client) => moveSenderMessagesToRecord(client, { userId, tenantId, fromEmail, recordType, recordId }));
+}
+
 /** Links a message's sender to an existing lead or partner within the caller's scope. */
 async function linkMessageToRecord({ messageId, leadId, partnerId, addAsContact, userId, tenantId, canOperateForOwner }) {
   return db.transaction(async (client) => {
@@ -564,6 +598,8 @@ module.exports = {
   getLeadDraft,
   createLeadFromMessage,
   linkMessageToRecord,
+  findSingleSenderDomainRecord,
+  attachSenderToRecord,
   dismissMessage,
   listBlocklist,
   addToBlocklist,
