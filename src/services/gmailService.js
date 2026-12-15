@@ -424,6 +424,8 @@ function parseMessage(msg) {
     attachments,
     messageIdHeader:  headers["message-id"] || "",
     referencesHeader: headers["references"] || "",
+    // Lowercase header names; the Inbox classifier reads the bulk / auto-reply ones.
+    headers,
   };
 }
 
@@ -566,6 +568,24 @@ async function listRecentInboxMessages(userId, maxResults = 50) {
   return (res.data.messages || []).map(m => m.id);
 }
 
+// One page of INBOX messages received since `since`, newest first — for the
+// initial import of the Inbox module (services/mailboxBackfillService.js).
+async function listInboxMessagesSince(userId, { since, cursor = null, pageSize }) {
+  const oauth2 = await getAuthForUser(userId);
+  const gmail  = google.gmail({ version: "v1", auth: oauth2 });
+  const res    = await gmail.users.messages.list({
+    userId:     "me",
+    labelIds:   ["INBOX"],
+    q:          `after:${Math.floor(new Date(since).getTime() / 1000)}`,
+    maxResults: pageSize,
+    pageToken:  cursor || undefined,
+  });
+  return {
+    items:      (res.data.messages || []).map(m => ({ id: m.id })),
+    nextCursor: res.data.nextPageToken || null,
+  };
+}
+
 // ── Zwraca świeży access_token dla Drive API ──────────────────────────────────
 async function getFreshAccessToken(userId) {
   const oauth2 = await getAuthForUser(userId);
@@ -587,6 +607,7 @@ module.exports = {
   getMessage,
   getNewMessages,
   listRecentInboxMessages,
+  listInboxMessagesSince,
   renewAllWatches,
   getCurrentHistoryId,
   getFreshAccessToken,

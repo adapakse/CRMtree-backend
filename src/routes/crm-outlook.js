@@ -189,6 +189,8 @@ router.get("/status", requireAuth, crmAuth, statusHandler);
 async function disconnectHandler(req, res) {
   try {
     await outlookService.disconnect(req.user.id);
+    // Privacy: a disconnected mailbox leaves nothing behind in the Inbox index.
+    await require("../services/mailboxService").deleteUserIndexAfterDisconnect(req.user.id);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: "Błąd serwera" });

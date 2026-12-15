@@ -18,6 +18,7 @@ const { requireAuth }                  = require('../middleware/auth');
 const { injectAuditContext }           = require('../middleware/errorHandler');
 const { crmAuth, requireCrmManager }   = require('../middleware/crm-rbac');
 const leadStageSvc                     = require('../services/leadStageService');
+const templateSvc                      = require('../services/csvImportTemplateService');
 
 router.use(requireAuth, injectAuditContext, crmAuth);
 
@@ -100,7 +101,27 @@ const nDate  = v => { if (!v) return null; const d = new Date(v); return isNaN(d
 const nBool  = v => ['1','true','yes','tak','t'].includes((v || '').toLowerCase().trim());
 const nTags  = v => v ? v.split(/[,;|]/).map(t => t.trim()).filter(Boolean) : [];
 
-const PARTNER_STATUSES = ['onboarding','active','inactive','churned'];
+const { PARTNER_STATUSES } = templateSvc;
+
+// Same rule as creating a lead or partner by hand: a NIP may exist only once
+// across the tenant's leads and partners.
+async function isNipTaken(tenantId, nip) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM crm_leads WHERE nip = $1 AND tenant_id = $2
+     UNION ALL SELECT 1 FROM crm_partners WHERE nip = $1 AND tenant_id = $2
+     LIMIT 1`,
+    [nip, tenantId]
+  );
+  return rows.length > 0;
+}
+
+async function findTenantUserIdByEmail(tenantId, email) {
+  const { rows } = await db.query(
+    'SELECT id FROM users WHERE email ILIKE $1 AND tenant_id = $2 LIMIT 1',
+    [email, tenantId]
+  );
+  return rows[0]?.id || null;
+}
 
 // ── POST /api/crm/import/leads ────────────────────────────────────
 router.post('/leads', upload.single('file'), async (req, res, next) => {
@@ -113,7 +134,9 @@ router.post('/leads', upload.single('file'), async (req, res, next) => {
   // Limit wierszy z app_settings
   let maxRows = 5000;
   try {
-    const { rows } = await db.query("SELECT value FROM app_settings WHERE key='crm_csv_max_rows'");
+    const { rows } = await db.query(
+      "SELECT value FROM app_settings WHERE key='crm_csv_max_rows' AND tenant_id=$1", [req.tenantId]
+    );
     if (rows.length) maxRows = parseInt(rows[0].value) || 5000;
   } catch (_) {}
 
@@ -154,14 +177,17 @@ router.post('/leads', upload.single('file'), async (req, res, next) => {
       continue;
     }
 
+    const nip = nStr(row.nip);
+
     try {
-      // Resolve assigned_to by email
-      let assignedTo = req.user.id;
-      const assignedEmail = nStr(row.assigned_to_email || row.handlowiec_email);
-      if (assignedEmail) {
-        const { rows: uRows } = await db.query('SELECT id FROM users WHERE email ILIKE $1 LIMIT 1', [assignedEmail]).catch(() => ({ rows: [] }));
-        if (uRows.length) assignedTo = uRows[0].id;
+      if (nip && await isNipTaken(req.tenantId, nip)) {
+        errors.push({ row: rowNum, field: 'nip', error: `NIP ${nip} already exists in leads or partners` });
+        skipped++;
+        continue;
       }
+
+      const assignedEmail = nStr(row.assigned_to_email || row.handlowiec_email);
+      const assignedTo = (assignedEmail && await findTenantUserIdByEmail(req.tenantId, assignedEmail)) || req.user.id;
 
       await db.query(`
         INSERT INTO crm_leads
@@ -169,8 +195,8 @@ router.post('/leads', upload.single('file'), async (req, res, next) => {
            value_pln, annual_turnover_currency, probability, close_date, industry,
            assigned_to, tags, notes, hot, created_by,
            online_pct, agent_name, agent_email, agent_phone, first_contact_date,
-           tenant_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+           tenant_id, nip)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
       `, [
         company,
         nStr(row.contact_name || row.kontakt),
@@ -195,6 +221,7 @@ router.post('/leads', upload.single('file'), async (req, res, next) => {
         nStr(row.agent_phone),
         nDate(row.first_contact_date || row.pierwszy_kontakt),
         req.tenantId,
+        nip,
       ]);
       imported++;
     } catch (e) {
@@ -241,7 +268,9 @@ router.post('/partners', upload.single('file'), async (req, res, next) => {
   catch (e) { return res.status(422).json({ error: `Błąd parsowania CSV: ${e.message}` }); }
 
   // Załaduj mapę grup (name → id) z bazy
-  const { rows: groups } = await db.query('SELECT id, name FROM crm_partner_groups').catch(() => ({ rows: [] }));
+  const { rows: groups } = await db.query(
+    'SELECT id, name FROM crm_partner_groups WHERE tenant_id = $1', [req.tenantId]
+  ).catch(() => ({ rows: [] }));
   const groupMap = {};
   groups.forEach(g => { groupMap[g.name.toLowerCase()] = g.id; });
 
@@ -272,18 +301,21 @@ router.post('/partners', upload.single('file'), async (req, res, next) => {
     const groupName = nStr(row.group_name || row.grupa);
     const groupId   = groupName ? (groupMap[groupName.toLowerCase()] || null) : null;
 
+    const nip = nStr(row.nip);
+
     try {
-      // Resolve manager by email
-      let managerId = req.user.id;
-      const managerEmail = nStr(row.manager_email || row.opiekun_email);
-      if (managerEmail) {
-        const { rows: mRows } = await db.query('SELECT id FROM users WHERE email ILIKE $1 LIMIT 1', [managerEmail]).catch(() => ({ rows: [] }));
-        if (mRows.length) managerId = mRows[0].id;
+      if (nip && await isNipTaken(req.tenantId, nip)) {
+        errors.push({ row: rowNum, field: 'nip', error: `NIP ${nip} already exists in leads or partners` });
+        skipped++;
+        continue;
       }
+
+      const managerEmail = nStr(row.manager_email || row.opiekun_email);
+      const managerId = (managerEmail && await findTenantUserIdByEmail(req.tenantId, managerEmail)) || req.user.id;
 
       await db.query(`
         INSERT INTO crm_partners
-          (company, partner_number, nip, address,
+          (company, nip, address,
            contact_name, contact_title, email, phone,
            billing_contact_name, billing_contact_title, billing_email, billing_phone,
            industry, group_id, manager_id,
@@ -299,11 +331,9 @@ router.post('/partners', upload.single('file'), async (req, res, next) => {
            admin_first_name, admin_last_name, admin_email,
            created_by, tenant_id)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47)
-        ON CONFLICT DO NOTHING
       `, [
         company,
-        nStr(row.partner_number || row.numer_partnera || row.partner_nr),
-        nStr(row.nip),
+        nip,
         nStr(row.address || row.adres),
         nStr(row.contact_name || row.kontakt),
         nStr(row.contact_title || row.stanowisko),
@@ -325,13 +355,13 @@ router.post('/partners', upload.single('file'), async (req, res, next) => {
         nInt(row.online_pct || row.procent_online),
         nTags(row.tags || row.tagi),
         nFloat(row.credit_limit_value),
-        nStr(row.credit_limit_currency) || null,
+        nStr(row.credit_limit_currency) || 'PLN',
         nFloat(row.deposit_value),
-        nStr(row.deposit_currency) || null,
+        nStr(row.deposit_currency) || 'PLN',
         nDate(row.deposit_date_in),
         nDate(row.deposit_date_out),
         nFloat(row.commission_value),
-        nStr(row.commission_basis) || null,
+        nStr(row.commission_basis) || 'nie_dotyczy',
         nStr(row.agent_name),
         nStr(row.agent_email),
         nStr(row.agent_phone),
@@ -396,26 +426,15 @@ router.post('/documents', upload.single('file'), async (req, res, next) => {
   try { records = await parseCsvBuffer(req.file.buffer); }
   catch (e) { return res.status(422).json({ error: `Błąd parsowania CSV: ${e.message}` }); }
 
-  // Załaduj słowniki z app_settings
-  let docTypes  = ['partner_agreement','nda','it_supplier_agreement','employee_agreement'];
-  let gdprTypes = ['no_gdpr','data_processing_entrustment','data_administration'];
-  let docStatuses = ['new','being_edited','being_approved','being_signed','signed','completed','rejected'];
-  try {
-    const { rows: sets } = await db.query(
-      "SELECT key, value FROM app_settings WHERE key IN ('doc_types','doc_gdpr_types','doc_statuses')"
-    );
-    for (const s of sets) {
-      try {
-        const vals = JSON.parse(s.value);
-        if (s.key === 'doc_types') docTypes = vals;
-        if (s.key === 'doc_gdpr_types') gdprTypes = vals;
-        if (s.key === 'doc_statuses') docStatuses = vals;
-      } catch(_) {}
-    }
-  } catch(_) {}
+  let dictionaries;
+  try { dictionaries = await templateSvc.loadDocumentDictionaries(req.tenantId); }
+  catch (err) { return next(err); }
+  const { docTypes, gdprTypes, docStatuses } = dictionaries;
 
   // Załaduj mapę grup dokumentowych
-  const { rows: groups } = await db.query('SELECT id, name, display_name FROM group_profiles WHERE is_active = true').catch(() => ({ rows: [] }));
+  const { rows: groups } = await db.query(
+    'SELECT id, name, display_name FROM group_profiles WHERE is_active = true AND tenant_id = $1', [req.tenantId]
+  ).catch(() => ({ rows: [] }));
   const groupMap = {};
   groups.forEach(g => {
     groupMap[g.name.toLowerCase()] = g.id;
@@ -423,7 +442,9 @@ router.post('/documents', upload.single('file'), async (req, res, next) => {
   });
 
   // Załaduj mapę userów (email → id) do resolwowania pola owner
-  const { rows: users } = await db.query('SELECT id, email FROM users WHERE is_active = true').catch(() => ({ rows: [] }));
+  const { rows: users } = await db.query(
+    'SELECT id, email FROM users WHERE is_active = true AND tenant_id = $1', [req.tenantId]
+  ).catch(() => ({ rows: [] }));
   const userMap = {};
   users.forEach(u => { userMap[u.email.toLowerCase()] = u.id; });
 
@@ -588,33 +609,15 @@ router.get('/logs', async (req, res, next) => {
 });
 
 // ── GET /api/crm/import/template/:type ───────────────────────────
-router.get('/template/:type', (req, res) => {
-  const bom = '﻿'; // BOM dla Excel
-  const templates = {
-    leads: [
-      'company,contact_name,contact_title[CEO|CFO|CTO|COO|VP|Director|Manager|Specialist|Owner|Other],email,phone,source[strona_www|polecenie|cold_call|linkedin|targi|partner|agent|kampania|inbound|inne],stage[new|qualification|presentation|offer|negotiation|closed_won|closed_lost],value_pln,annual_turnover_currency[PLN|EUR|USD|GBP|CHF],probability,close_date,first_contact_date[format:YYYY-MM-DD],industry[IT|Finance|Transport|Tourism|Healthcare|Retail|Manufacturing|Legal|Education|Other],assigned_to_email,notes,hot,tags,agent_name,agent_email,agent_phone,online_pct',
-      'Przykład Sp. z o.o.,Jan Kowalski,CEO,jan@example.pl,+48600000000,targi,qualification,150000,PLN,40,2025-12-31,2025-10-01,IT,handlowiec@firma.pl,Notatka,false,tag1|tag2,,,,,30',
-    ].join('\n'),
-    partners: [
-      'company,partner_number,nip,address,contact_name,contact_title[CEO|CFO|CTO|COO|VP|Director|Manager|Specialist|Owner|Other],email,phone,industry[IT|Finance|Transport|Tourism|Healthcare|Retail|Manufacturing|Legal|Education|Other],group_name,contract_signed,contract_expires,contract_value,status[onboarding|active|inactive|churned],notes,annual_turnover_currency[PLN|EUR|USD|GBP|CHF],online_pct,tags,billing_contact_name,billing_contact_title,billing_email,billing_phone,credit_limit_value,credit_limit_currency[PLN|EUR|USD|GBP],deposit_value,deposit_currency[PLN|EUR|USD|GBP],deposit_date_in,deposit_date_out,commission_value,commission_basis[nie_dotyczy|segmenty|rezerwacje|progi_obrotowe],agent_name,agent_email,agent_phone,manager_email,subdomain,language[Polski|Angielski|Rosyjski|Rumuński|Niemiecki],partner_currency[PLN|EUR|USD|GBP|CHF],country,billing_address,billing_zip,billing_city,billing_country,billing_email_address,admin_first_name,admin_last_name,admin_email',
-      '"Przykład Partner Sp. z o.o.","P-0001","1234567890","ul. Przykładowa 1, Warszawa","Anna Nowak","VP","anna@example.pl","+48601000000","Transport","Magellan Holdings","2025-01-01","2026-01-01","500000","active","Uwagi","PLN","30","tag1|tag2","Jan Rozliczenia","Specjalista","rozlicz@firma.pl","+48600111222","100000","PLN","50000","PLN","2025-01-15","","0.05","segmenty","","","","opiekun@worktrips.com","acme","Polski","PLN","Polska","ul. Fakturowa 1","00-001","Warszawa","Polska","faktury@acme.pl","Jan","Kowalski","admin@acme.pl"',
-    ].join('\n'),
-  };
+router.get('/template/:type', async (req, res, next) => {
+  try {
+    const template = await templateSvc.buildTemplate(req.params.type, req.tenantId);
+    if (!template) return res.status(404).json({ error: 'Unknown template type. Use: leads, partners or documents' });
 
-  // Documents template
-  if (!templates.documents) {
-    templates.documents = [
-      'name,doc_type[partner_agreement|nda|it_supplier_agreement|employee_agreement],gdpr_type[no_gdpr|data_processing_entrustment|data_administration],status[new|being_edited|being_approved|being_signed|signed|completed|rejected],group_name[Accounting|HR|Marketing|Obsługa Klienta|Operations|Sprzedaz|Zarzad],owner_email[format:email@domena.pl],entity_1,entity_2,nip,country,contract_subject[Podróże służbowe|Konferencje/Spotkania|Zakwaterowanie|System|Inne],contact_name,contact_email,contact_phone,creation_date,signing_date,expiration_date[puste=Czas nieokreślony],tags',
-      '"Umowa partnerska XYZ","partner_agreement","no_gdpr","new","Sprzedaz","adam.manka@worktrips.com","Worktrips Sp. z o.o.","Jan Kowalski","1234567890","Polska","Podróże służbowe","Jan Kowalski","jan@firma.pl","+48600000000","2026-01-15","2026-01-15","2027-01-15","contract_id:2026/ABC/001"',
-    ].join('\n');
-  }
-
-  const tmpl = templates[req.params.type];
-  if (!tmpl) return res.status(404).json({ error: 'Nieznany typ szablonu. Użyj: leads, partners lub documents' });
-
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="import_${req.params.type}_template.csv"`);
-  res.send(bom + tmpl);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="import_${req.params.type}_template.csv"`);
+    res.send('﻿' + template); // BOM, so Excel reads the file as UTF-8
+  } catch (err) { next(err); }
 });
 
 
@@ -639,7 +642,7 @@ router.get('/export/:type', async (req, res, next) => {
 
     if (type === 'leads') {
       // Header identical to import template (without bracket hints for data rows)
-      const header = 'company,contact_name,contact_title,email,phone,source,stage,value_pln,annual_turnover_currency,probability,close_date,first_contact_date,industry,assigned_to_email,notes,hot,tags,agent_name,agent_email,agent_phone,online_pct';
+      const header = 'company,nip,contact_name,contact_title,email,phone,source,stage,value_pln,annual_turnover_currency,probability,close_date,first_contact_date,industry,assigned_to_email,notes,hot,tags,agent_name,agent_email,agent_phone,online_pct';
 
       const params = [req.tenantId];
       const scope = req.scopeFilter ? req.scopeFilter('l', 'assigned_to', params) : '';
@@ -654,7 +657,7 @@ router.get('/export/:type', async (req, res, next) => {
       const lines = [header];
       for (const r of rows) {
         lines.push(row([
-          r.company, r.contact_name, r.contact_title,
+          r.company, r.nip, r.contact_name, r.contact_title,
           r.email, r.phone, r.source, r.stage,
           r.value_pln, r.annual_turnover_currency, r.probability,
           fmt(r.close_date), fmt(r.first_contact_date), r.industry, r.assigned_to_email_val,
@@ -670,7 +673,7 @@ router.get('/export/:type', async (req, res, next) => {
     }
 
     if (type === 'partners') {
-      const header = 'company,partner_number,nip,address,contact_name,contact_title[CEO|CFO|CTO|COO|VP|Director|Manager|Specialist|Owner|Other],email,phone,industry[IT|Finance|Transport|Tourism|Healthcare|Retail|Manufacturing|Legal|Education|Other],group_name,contract_signed,contract_expires,contract_value,status[onboarding|active|inactive|churned],notes,annual_turnover_currency[PLN|EUR|USD|GBP|CHF],online_pct,tags,billing_contact_name,billing_contact_title,billing_email,billing_phone,credit_limit_value,credit_limit_currency[PLN|EUR|USD|GBP],deposit_value,deposit_currency[PLN|EUR|USD|GBP],deposit_date_in,deposit_date_out,commission_value,commission_basis[nie_dotyczy|segmenty|rezerwacje|progi_obrotowe],agent_name,agent_email,agent_phone,manager_email,subdomain,language,partner_currency,country,billing_address,billing_zip,billing_city,billing_country,billing_email_address,admin_first_name,admin_last_name,admin_email';
+      const header = 'company,nip,address,contact_name,contact_title[CEO|CFO|CTO|COO|VP|Director|Manager|Specialist|Owner|Other],email,phone,industry[IT|Finance|Transport|Tourism|Healthcare|Retail|Manufacturing|Legal|Education|Other],group_name,contract_signed,contract_expires,contract_value,status[onboarding|active|inactive|churned],notes,annual_turnover_currency[PLN|EUR|USD|GBP|CHF],online_pct,tags,billing_contact_name,billing_contact_title,billing_email,billing_phone,credit_limit_value,credit_limit_currency[PLN|EUR|USD|GBP],deposit_value,deposit_currency[PLN|EUR|USD|GBP],deposit_date_in,deposit_date_out,commission_value,commission_basis[nie_dotyczy|segmenty|rezerwacje|progi_obrotowe],agent_name,agent_email,agent_phone,manager_email,subdomain,language,partner_currency,country,billing_address,billing_zip,billing_city,billing_country,billing_email_address,admin_first_name,admin_last_name,admin_email';
 
       const { rows } = await db.query(`
         SELECT p.*, g.name AS group_name_val,
@@ -685,7 +688,7 @@ router.get('/export/:type', async (req, res, next) => {
       const lines = [header];
       for (const r of rows) {
         lines.push(row([
-          r.company, r.partner_number, r.nip, r.address,
+          r.company, r.nip, r.address,
           r.contact_name, r.contact_title, r.email, r.phone,
           r.industry, r.group_name_val,
           fmt(r.contract_signed), fmt(r.contract_expires), r.contract_value,

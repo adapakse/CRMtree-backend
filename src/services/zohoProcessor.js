@@ -9,6 +9,7 @@
 
 const { pool }      = require("../config/database");
 const zohoService    = require("./zohoService");
+const mailboxIndexService = require("./mailboxIndexService");
 const { parseEmailHeader, storeAttachment } = require("./emailContactSync");
 
 // ── Process a single Zoho message ────────────────────────────────────────────
@@ -19,7 +20,7 @@ const { parseEmailHeader, storeAttachment } = require("./emailContactSync");
 // (gmail_thread_id/gmail_message_id are provider-agnostic despite the name).
 // Returns true when the message was new and recorded; false when skipped.
 //
-async function processOneMessage(msg, tenantId, userId, emailAddress) {
+async function matchAndRecordMessage(msg, tenantId, userId, emailAddress) {
   console.log(`[ZohoProcessor] Przetwarzanie msg=${msg.id} threadId=${msg.threadId} from="${msg.from}" subject="${msg.subject}"`);
 
   // ── 1. Thread-based match ──────────────────────────────────────────────────
@@ -180,6 +181,16 @@ async function processOneMessage(msg, tenantId, userId, emailAddress) {
   }
 
   return true;
+}
+
+// Matching for the lead/partner card runs first and unchanged; the Inbox index
+// is written afterwards and reads the match back from the recorded activity.
+async function processOneMessage(msg, tenantId, userId, emailAddress) {
+  const isRecorded = await matchAndRecordMessage(msg, tenantId, userId, emailAddress);
+  await mailboxIndexService.indexIncomingMessage({
+    provider: "zoho", msg, tenantId, userId, mailboxEmail: emailAddress,
+  });
+  return isRecorded;
 }
 
 // ── Poll one connected Zoho mailbox for new mail ─────────────────────────────
