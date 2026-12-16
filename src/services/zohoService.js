@@ -254,6 +254,12 @@ async function getAuthUrl(userId) {
 async function exchangeCodeAndSave(code, userId, accountsServer) {
   // Normalize to origin to strip any trailing path/query
   const normalizedAccountsServer = new URL(accountsServer).origin;
+  // accounts-server comes from the callback URL, so anyone can type it. Only
+  // known Zoho data centres may receive our client_secret (otherwise the secret
+  // would be POSTed to an attacker's host).
+  if (!ZOHO_MAIL_HOSTS[normalizedAccountsServer]) {
+    throw new Error(`Nieznany Zoho DC: ${normalizedAccountsServer}`);
+  }
 
   const creds = await getEffectiveCreds(userId);
 
