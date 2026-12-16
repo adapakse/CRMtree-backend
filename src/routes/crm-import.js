@@ -16,7 +16,8 @@ const db    = require('../config/database');
 const audit = require('../services/auditService');
 const { requireAuth }                  = require('../middleware/auth');
 const { injectAuditContext }           = require('../middleware/errorHandler');
-const { crmAuth, requireCrmManager }   = require('../middleware/crm-rbac');
+const { crmAuth, requireCrmManager, loadCrmScope, loadCrmModuleGrants, pushCrmScopeCondition } = require('../middleware/crm-rbac');
+const perms                            = require('../services/permissionService');
 const leadStageSvc                     = require('../services/leadStageService');
 const templateSvc                      = require('../services/csvImportTemplateService');
 
@@ -58,7 +59,10 @@ function parseCsvBuffer(buffer) {
         for (const [k, v] of Object.entries(row)) {
           // Strip dictionary hints from column names: "stage[new|qual...]" → "stage"
           const cleanKey = k.trim().toLowerCase().replace(/\[.*?\]/g, '').trim();
-          normalized[cleanKey] = typeof v === 'string' ? v.trim() : v;
+          let value = typeof v === 'string' ? v.trim() : v;
+          // Export prefixes formula-like cells with ' (CSV injection guard); drop it on re-import.
+          if (typeof value === 'string' && /^'[=+\-@\t\r]/.test(value)) value = value.slice(1);
+          normalized[cleanKey] = value;
         }
         records.push(normalized);
       })
@@ -622,8 +626,17 @@ router.get('/template/:type', async (req, res, next) => {
 
 
 // ── GET /api/crm/import/export/:type ─────────────────────────────
-// Export existing data as CSV using same column format as import template
-router.get('/export/:type', async (req, res, next) => {
+// Export existing data as CSV using same column format as import template.
+// Export shows exactly what the user may see in the lists: leads/partners by the
+// CRM role scope (own / group / grants), documents by group visibility.
+// Documents use group visibility (below), not the CRM role scope.
+const exportCrmScope = (req, res, next) => (req.params.type === 'documents' ? next() : loadCrmScope(req, res, next));
+const exportGrants = (req, res, next) => (req.params.type === 'documents'
+  ? next()
+  : loadCrmModuleGrants(req.params.type === 'partners' ? 'partners' : 'leads')(req, res, next));
+
+router.get('/export/:type', exportCrmScope, exportGrants,
+  async (req, res, next) => {
   try {
     const { type } = req.params;
     const bom = '﻿';
@@ -631,7 +644,11 @@ router.get('/export/:type', async (req, res, next) => {
     // Helper: escape CSV cell (wrap in quotes if contains comma/quote/newline)
     const cell = v => {
       if (v === null || v === undefined) return '';
-      const s = String(v);
+      let s = String(v);
+      // CSV injection: a value starting with = + - @ (or tab/CR) is run as a
+      // formula by Excel. Prefix it with ' so it stays text. Plain numbers and
+      // phone numbers (+48 600 …, -12.5) are left as they are.
+      if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s().,-]+$/.test(s)) s = "'" + s;
       if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
         return '"' + s.replace(/"/g, '""') + '"';
       }
@@ -645,7 +662,9 @@ router.get('/export/:type', async (req, res, next) => {
       const header = 'company,nip,contact_name,contact_title,email,phone,source,stage,value_pln,annual_turnover_currency,probability,close_date,first_contact_date,industry,assigned_to_email,notes,hot,tags,agent_name,agent_email,agent_phone,online_pct';
 
       const params = [req.tenantId];
-      const scope = req.scopeFilter ? req.scopeFilter('l', 'assigned_to', params) : '';
+      const conds = [];
+      pushCrmScopeCondition(req.crmScopeUserIds, 'l.assigned_to', params, conds);
+      const scope = conds.map(c => ` AND ${c}`).join('');
       const { rows } = await db.query(`
         SELECT l.*, u.email AS assigned_to_email_val
         FROM crm_leads l
@@ -675,15 +694,18 @@ router.get('/export/:type', async (req, res, next) => {
     if (type === 'partners') {
       const header = 'company,nip,address,contact_name,contact_title[CEO|CFO|CTO|COO|VP|Director|Manager|Specialist|Owner|Other],email,phone,industry[IT|Finance|Transport|Tourism|Healthcare|Retail|Manufacturing|Legal|Education|Other],group_name,contract_signed,contract_expires,contract_value,status[onboarding|active|inactive|churned],notes,annual_turnover_currency[PLN|EUR|USD|GBP|CHF],online_pct,tags,billing_contact_name,billing_contact_title,billing_email,billing_phone,credit_limit_value,credit_limit_currency[PLN|EUR|USD|GBP],deposit_value,deposit_currency[PLN|EUR|USD|GBP],deposit_date_in,deposit_date_out,commission_value,commission_basis[nie_dotyczy|segmenty|rezerwacje|progi_obrotowe],agent_name,agent_email,agent_phone,manager_email,subdomain,language,partner_currency,country,billing_address,billing_zip,billing_city,billing_country,billing_email_address,admin_first_name,admin_last_name,admin_email';
 
+      const pParams = [req.tenantId];
+      const pConds = [];
+      pushCrmScopeCondition(req.crmScopeUserIds, 'p.manager_id', pParams, pConds);
       const { rows } = await db.query(`
         SELECT p.*, g.name AS group_name_val,
                mu.email AS manager_email_val
         FROM crm_partners p
         LEFT JOIN crm_partner_groups g ON g.id = p.group_id
         LEFT JOIN users mu ON mu.id = p.manager_id AND mu.tenant_id = $1
-        WHERE p.tenant_id = $1
+        WHERE p.tenant_id = $1 ${pConds.map(c => ` AND ${c}`).join('')}
         ORDER BY p.company
-      `, [req.tenantId]);
+      `, pParams);
 
       const lines = [header];
       for (const r of rows) {
@@ -715,6 +737,14 @@ router.get('/export/:type', async (req, res, next) => {
     }
 
     if (type === 'documents') {
+      // Same group visibility as GET /api/documents (admin sees everything).
+      const docParams = [req.tenantId];
+      let docVis = '';
+      if (!req.user.is_admin) {
+        const vis = await perms.buildVisibilityFilter(req.user.id, 2);
+        docParams.push(...vis.params);
+        docVis = ` AND (${vis.sql})`;
+      }
       const header = 'name,doc_type,gdpr_type,status,group_name,owner_email[format:email@domena.pl],entity_1,entity_2,nip,country,contract_subject,contact_name,contact_email,contact_phone,creation_date,signing_date,expiration_date,tags';
 
       const { rows } = await db.query(`
@@ -731,9 +761,9 @@ router.get('/export/:type', async (req, res, next) => {
         FROM documents d
         LEFT JOIN group_profiles gp ON gp.id = d.group_id
         LEFT JOIN users u ON u.id = d.owner_id AND u.tenant_id = $1
-        WHERE d.deleted_at IS NULL AND d.tenant_id = $1
+        WHERE d.deleted_at IS NULL AND d.tenant_id = $1 ${docVis}
         ORDER BY d.doc_number
-      `, [req.tenantId]);
+      `, docParams);
 
       const lines = [header];
       for (const r of rows) {

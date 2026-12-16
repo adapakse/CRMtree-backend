@@ -10,11 +10,14 @@ const blockedAddresses = new net.BlockList();
 for (const [subnet, prefix] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
   ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16],
-  ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
+  ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4], ["192.0.0.0", 24],
 ]) {
   blockedAddresses.addSubnet(subnet, prefix, "ipv4");
 }
-for (const [subnet, prefix] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10]]) {
+// NAT64 (64:ff9b::/96) and 6to4 (2002::/16) can carry an internal IPv4 address;
+// fec0::/10 is the old site-local range.
+for (const [subnet, prefix] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10],
+  ["64:ff9b::", 96], ["2002::", 16], ["fec0::", 10]]) {
   blockedAddresses.addSubnet(subnet, prefix, "ipv6");
 }
 

@@ -20,6 +20,7 @@ const email    = require("../utils/email");
 const pushService = require("../services/pushService");
 const { resolveLocale } = require("../config/locales");
 const logger   = require("../utils/logger");
+const { isAllowedLogoUpdate } = require("../utils/logoPath");
 
 // Wspólne middleware dla wszystkich tras (requireAuth + crmAuth są też per-route dla jasności)
 router.use(requireAuth, crmAuth, loadCrmScope, loadCrmModuleGrants("partners"));
@@ -794,6 +795,9 @@ router.patch("/:id", requireAuth, crmAuth, async (req, res) => {
     );
     if (!beforeRows.length) return res.status(404).json({ error: "Nie znaleziono" });
     const beforeSnap = beforeRows[0];
+    if (req.body.logo_url !== undefined && !isAllowedLogoUpdate(req.body.logo_url, beforeSnap.logo_url)) {
+      return res.status(400).json({ error: "Nieprawidłowa ścieżka logo" });
+    }
 
     const sets   = [];
     const params = [];
