@@ -13,6 +13,7 @@
 const db = require('../config/database');
 const audit = require('./auditService');
 const leadStageService = require('./leadStageService');
+const { isAllowedLogoUpdate } = require('../utils/logoPath');
 
 const LEAD_CREATE_ERRORS = Object.freeze({
   UNKNOWN_STAGE: 'UNKNOWN_LEAD_STAGE',
@@ -80,7 +81,9 @@ async function createLead({ fields, user, tenantId, isCrmManager, ipAddress, cli
     close_date || null, industry || null,
     ownerId, tags || [], notes || null, hot, nip || null, user.id,
     fields.agent_name || null, fields.agent_email || null, fields.agent_phone || null,
-    fields.website || null, fields.logo_url || null,
+    // Only an enrichment upload path is kept; anything else could point at another
+    // company's file in the shared blob container (read back by /:id/logo-img).
+    fields.website || null, isAllowedLogoUpdate(fields.logo_url || null, null) ? (fields.logo_url || null) : null,
     fields.first_contact_date || null, tenantId,
   ]);
 

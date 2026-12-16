@@ -25,6 +25,7 @@ const { resolveLocale } = require('../config/locales');
 const { translate } = require('../utils/i18n');
 const { notifyNewOwner } = require('../services/crmOwnerNotification');
 const { autoSaveLeadContacts } = require('../services/gmailProcessor');
+const { isAllowedLogoUpdate } = require('../utils/logoPath');
 
 router.use(requireAuth, injectAuditContext, crmAuth, loadCrmScope, loadCrmModuleGrants('leads'));
 
@@ -917,17 +918,30 @@ router.post('/enrich',
       return d;
     }
 
+    // The domain comes from the user, so the server must not be steered to its
+    // own network: literal private IPs and hosts resolving to them are refused
+    // (also after a redirect, since every hop goes through httpGet again), and
+    // the body is capped so a huge response cannot exhaust memory.
+    const { publicOnlyLookup, assertPublicHost } = require('../utils/publicOnlyLookup');
+    const MAX_ENRICH_BYTES = 5 * 1024 * 1024;
+    const allowPrivate = process.env.CRAWLER_ALLOW_PRIVATE_NETWORK === 'true';
+
     function httpGet(urlStr, opts) {
       opts = opts || {};
       return new Promise(function(resolve, reject) {
         var u;
         try { u = new NURL(urlStr.startsWith('http') ? urlStr : 'https://' + urlStr); }
         catch(e) { return reject(e); }
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') return reject(new Error('Unsupported protocol'));
+        if (!allowPrivate) {
+          try { assertPublicHost(u.hostname); } catch (e) { return reject(e); }
+        }
         var mod = u.protocol === 'https:' ? https : http;
         var redirects = opts._r || 0;
         var req2 = mod.get(u.href, {
           timeout: opts.timeout || 8000,
           headers: { 'User-Agent': 'Mozilla/5.0 (compatible)', 'Accept': opts.accept || 'text/html,*/*' },
+          ...(allowPrivate ? {} : { lookup: publicOnlyLookup }),
         }, function(res2) {
           var loc = res2.headers && res2.headers.location;
           if ([301,302,303,307,308].indexOf(res2.statusCode) >= 0 && loc && redirects < 3) {
@@ -935,7 +949,12 @@ router.post('/enrich',
             return httpGet(loc, Object.assign({}, opts, {_r: redirects+1})).then(resolve).catch(reject);
           }
           var chunks = [];
-          res2.on('data', function(c){ chunks.push(c); });
+          var size = 0;
+          res2.on('data', function(c){
+            size += c.length;
+            if (size > MAX_ENRICH_BYTES) { req2.destroy(); return reject(new Error('response too large')); }
+            chunks.push(c);
+          });
           res2.on('end', function(){ resolve({ status: res2.statusCode, headers: res2.headers, body: Buffer.concat(chunks) }); });
           res2.on('error', reject);
         });
@@ -1179,6 +1198,10 @@ router.patch('/:id',
         if (existing[0].hold_active) {
           return res.status(409).json({ error: 'Lead jest na Holdzie — zdejmij Hold przed zmianą etapu.' });
         }
+      }
+
+      if (req.body.logo_url !== undefined && !isAllowedLogoUpdate(req.body.logo_url, existing[0].logo_url)) {
+        return res.status(400).json({ error: 'Nieprawidłowa ścieżka logo' });
       }
 
       const allowed = ['company','contact_name','contact_title','email','phone','source',
