@@ -81,3 +81,49 @@ test('other users, also from another tenant, cannot see or change it', async () 
 test('a malformed id gives 400, not a server error', async () => {
   expect((await api('put', '/email-templates/nie-uuid', alice).send({ name: 'x' })).status).toBe(400);
 });
+
+describe('edge cases', () => {
+  test('name: 200 characters is fine, 201 is rejected; Polish letters and emoji are kept', async () => {
+    const ok = await api('post', '/email-templates', alice).send({ name: 'ż'.repeat(199) + '🌳', body: '' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.name).toBe('ż'.repeat(199) + '🌳');
+    expect((await api('post', '/email-templates', alice).send({ name: 'a'.repeat(201) })).status).toBe(400);
+    expect((await api('post', '/email-templates', alice).send({})).status).toBe(400);
+    expect((await api('post', '/email-templates', alice).send({ name: 123 })).status).toBe(400);
+  });
+
+  test('a long body with a pasted image (base64, ~2 MB) saves', async () => {
+    const img = `<p><img src="data:image/png;base64,${'A'.repeat(2 * 1024 * 1024)}"></p>`;
+    const res = await api('post', '/email-templates', alice).send({ name: 'Duży', body: img });
+    expect(res.status).toBe(200);
+    expect(res.body.body.length).toBe(img.length);
+  });
+
+  test('missing or null body saves as empty text; editing only the name keeps the body', async () => {
+    const a = await api('post', '/email-templates', alice).send({ name: 'Bez treści' });
+    expect(a.body.body).toBe('');
+    const b = await api('post', '/email-templates', alice).send({ name: 'Null', body: null });
+    expect(b.body.body).toBe('');
+    await api('put', `/email-templates/${b.body.id}`, alice).send({ body: '<p>x</p>' });
+    const kept = await api('put', `/email-templates/${b.body.id}`, alice).send({ name: 'Null 2', body: null });
+    expect(kept.body).toMatchObject({ name: 'Null 2', body: '<p>x</p>' });
+    expect((await api('put', `/email-templates/${b.body.id}`, alice).send({ name: '   ' })).status).toBe(400);
+  });
+
+  test('two templates with the same name are allowed; list is sorted by name', async () => {
+    await api('post', '/email-templates', bob).send({ name: 'B' });
+    await api('post', '/email-templates', bob).send({ name: 'A' });
+    await api('post', '/email-templates', bob).send({ name: 'A' });
+    expect((await api('get', '/email-templates', bob)).body.map(t => t.name)).toEqual(['A', 'A', 'B']);
+  });
+
+  test('editing or deleting a template that does not exist', async () => {
+    const id = '00000000-0000-4000-8000-000000000000';
+    expect((await api('put', `/email-templates/${id}`, alice).send({ name: 'x' })).status).toBe(404);
+    expect((await api('delete', `/email-templates/${id}`, alice)).status).toBe(200);
+  });
+
+  test('without signing in: 401', async () => {
+    expect((await request(app).get('/api/profile/email-templates')).status).toBe(401);
+  });
+});
