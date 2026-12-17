@@ -24,6 +24,8 @@ const pushService    = require('../services/pushService');
 const { resolveLocale } = require('../config/locales');
 const { translate } = require('../utils/i18n');
 const { notifyNewOwner } = require('../services/crmOwnerNotification');
+const contactSuggestionsSvc = require('../services/contactSuggestionsService');
+const { logLeadOwnerChange } = require('../services/leadOwnerAuditService');
 const { autoSaveLeadContacts } = require('../services/gmailProcessor');
 const { isAllowedLogoUpdate } = require('../utils/logoPath');
 
@@ -294,48 +296,19 @@ router.get('/sources', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get('/contact-suggestions', async (req, res, next) => {
+router.get('/contact-suggestions', crmScope, async (req, res, next) => {
   try {
     const { lead_id, partner_id } = req.query;
-
-    // Usery z rolą CRM — tylko bieżący tenant
-    const { rows: users } = await db.query(`
-      SELECT display_name AS name, email
-      FROM users
-      WHERE is_active = true
-        AND (crm_role IN ('salesperson','sales_manager') OR is_admin = true)
-        AND tenant_id = $1
-      ORDER BY display_name
-    `, [req.tenantId]);
-
-    const suggestions = users.map(u => ({ email: u.email, name: u.name }));
-
-    // Email kontaktu z leada
-    if (lead_id) {
-      const { rows: lead } = await db.query(
-        `SELECT contact_name AS name, email FROM crm_leads WHERE id=$1 AND tenant_id=$2 AND email IS NOT NULL`,
-        [parseInt(lead_id), req.tenantId]
-      );
-      lead.forEach(l => { if (l.email && !suggestions.find(s => s.email === l.email)) suggestions.push({ email: l.email, name: l.name || l.email }); });
+    // The lead's addresses only when the user may see that lead (same scope as the lead card).
+    let leadId;
+    const id = parseInt(lead_id, 10);
+    if (Number.isInteger(id)) {
+      const scopeParams = [id, req.tenantId];
+      const scope = req.scopeFilter('l', 'assigned_to', scopeParams);
+      const { rows } = await db.query(`SELECT l.id FROM crm_leads l WHERE l.id = $1 AND l.tenant_id = $2 ${scope}`, scopeParams);
+      if (rows.length) leadId = id;
     }
-
-    // Emaile kontaktów z partnera — partner_id to dwh_partner_id (integer) lub UUID
-    if (partner_id) {
-      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const partnerQ = UUID_RE.test(String(partner_id))
-        ? await db.query(`SELECT contact_name, email, billing_contact_name, billing_email FROM crm_partners WHERE id=$1 AND tenant_id=$2`, [partner_id, req.tenantId])
-        : await db.query(`SELECT contact_name, email, billing_contact_name, billing_email FROM crm_partners WHERE dwh_partner_id=$1 AND tenant_id=$2`, [parseInt(partner_id), req.tenantId]);
-      const { rows: partner } = partnerQ;
-      if (partner[0]) {
-        const p = partner[0];
-        if (p.email && !suggestions.find(s => s.email === p.email))
-          suggestions.push({ email: p.email, name: p.contact_name || p.email });
-        if (p.billing_email && !suggestions.find(s => s.email === p.billing_email))
-          suggestions.push({ email: p.billing_email, name: p.billing_contact_name || p.billing_email });
-      }
-    }
-
-    res.json(suggestions);
+    res.json(await contactSuggestionsSvc.getContactSuggestions(db, { tenantId: req.tenantId, leadId, partnerId: partner_id }));
   } catch (err) { next(err); }
 });
 
@@ -1266,7 +1239,8 @@ router.patch('/:id',
           }
           return v;
         };
-        const requestedKeys = Object.keys(req.body).filter(k => allowed.includes(k));
+        // A salesperson change has its own readable entry (crm_lead_owner_changed), below.
+        const requestedKeys = Object.keys(req.body).filter(k => allowed.includes(k) && k !== 'assigned_to');
         for (const k of requestedKeys) {
           const bv = normDate(existing[0][k]);
           const av = normDate(afterSnap[k]);
@@ -1286,6 +1260,15 @@ router.patch('/:id',
           });
         }
       } catch (auditErr) { /* nie blokuj odpowiedzi */ }
+
+      // History: salesperson change entry (who, when, from whom to whom)
+      if (req.body.assigned_to !== undefined) {
+        await logLeadOwnerChange({
+          user: req.user, tenantId: req.tenantId, leadId: id,
+          beforeOwnerId: existing[0].assigned_to, afterOwnerId: rows[0].assigned_to,
+          ipAddress: req.auditContext?.ipAddress, source: 'lead_edit',
+        });
+      }
 
       // The lead has a new owner. Not awaited: notifying must not slow the request down.
       if (rows[0].assigned_to && rows[0].assigned_to !== existing[0].assigned_to && rows[0].assigned_to !== req.user.id) {
