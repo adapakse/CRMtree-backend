@@ -4,7 +4,7 @@
 // powiadomienia o terminach w projektach)
 
 const router     = require('express').Router();
-const { body }   = require('express-validator');
+const { body, param } = require('express-validator');
 const db         = require('../config/database');
 const { requireAuth }                  = require('../middleware/auth');
 const { validate, injectAuditContext } = require('../middleware/errorHandler');
@@ -85,6 +85,76 @@ router.put('/signature',
         VALUES ($1, $2, NOW(), $3)
         ON CONFLICT (user_id) DO UPDATE SET html = EXCLUDED.html, updated_at = NOW()
       `, [req.user.id, html, req.tenantId]);
+      res.json({ ok: true });
+    } catch (err) { next(err); }
+  }
+);
+
+// ── Email templates (own ones only, inside the signed-in user's tenant) ──────
+const TEMPLATE_COLUMNS = 'id, user_id, name, body, created_at, updated_at';
+
+router.get('/email-templates', async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT ${TEMPLATE_COLUMNS} FROM user_email_templates
+       WHERE user_id = $1 AND tenant_id = $2
+       ORDER BY name ASC`,
+      [req.user.id, req.tenantId]
+    );
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+router.post('/email-templates',
+  [
+    body('name').isString().trim().notEmpty().isLength({ max: 200 }),
+    body('body').optional({ nullable: true }).isString(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { rows } = await db.query(
+        `INSERT INTO user_email_templates (tenant_id, user_id, name, body)
+         VALUES ($1, $2, $3, $4)
+         RETURNING ${TEMPLATE_COLUMNS}`,
+        [req.tenantId, req.user.id, req.body.name, req.body.body ?? '']
+      );
+      res.json(rows[0]);
+    } catch (err) { next(err); }
+  }
+);
+
+router.put('/email-templates/:id',
+  [
+    param('id').isUUID(),
+    body('name').optional().isString().trim().notEmpty().isLength({ max: 200 }),
+    body('body').optional({ nullable: true }).isString(),
+  ],
+  validate,
+  async (req, res, next) => {
+    try {
+      const { rows } = await db.query(
+        `UPDATE user_email_templates
+         SET name = COALESCE($1, name), body = COALESCE($2, body), updated_at = NOW()
+         WHERE id = $3 AND user_id = $4 AND tenant_id = $5
+         RETURNING ${TEMPLATE_COLUMNS}`,
+        [req.body.name ?? null, req.body.body ?? null, req.params.id, req.user.id, req.tenantId]
+      );
+      if (!rows.length) return res.status(404).json({ error: 'Nie znaleziono' });
+      res.json(rows[0]);
+    } catch (err) { next(err); }
+  }
+);
+
+router.delete('/email-templates/:id',
+  [param('id').isUUID()],
+  validate,
+  async (req, res, next) => {
+    try {
+      await db.query(
+        'DELETE FROM user_email_templates WHERE id = $1 AND user_id = $2 AND tenant_id = $3',
+        [req.params.id, req.user.id, req.tenantId]
+      );
       res.json({ ok: true });
     } catch (err) { next(err); }
   }
