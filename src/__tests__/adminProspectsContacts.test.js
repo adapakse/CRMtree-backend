@@ -309,6 +309,11 @@ describe('keyContactsMergeSql — wzbogacenie i Re-process', () => {
     ])).toEqual([MANUAL, IMPORTED]);
   });
 
+  test('osoba od AI z imieniem i tym samym numerem co zachowany sam numer zostaje', async () => {
+    const person = { name: 'Jan Kowalski', title: 'Prezes', email: 'jan@example.com', phone: '58 751 11 00' };
+    expect(await merge([person])).toEqual([person, MANUAL, IMPORTED]);
+  });
+
   test('Re-process (bez nowych kontaktów) zostawia tylko ręczne i z importu', async () => {
     expect(await merge(null)).toEqual([MANUAL, IMPORTED]);
   });
