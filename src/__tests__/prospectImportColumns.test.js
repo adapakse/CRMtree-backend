@@ -82,6 +82,44 @@ describe('import — the "Komórka" column', () => {
   });
 });
 
+describe('import — several numbers in one phone cell', () => {
+  async function contacts(nip) {
+    const { rows } = await db.query(
+      'SELECT decision_maker_phone, key_contacts FROM prospect_companies WHERE tenant_id = $1 AND nip = $2', [tenantId, nip],
+    );
+    return rows[0];
+  }
+
+  test('the first number is the decision maker\'s, the others become separate contacts', async () => {
+    const res = await importCsv([
+      'BAZA;NIP;Nazwa;Telefon',
+      `zz-columns;${NIP.plain};Firma;"+48583461700, +48587511100, +48583461700"`,
+    ]);
+
+    expect(res.body).toMatchObject({ added: 1, errors: 0 });
+    expect(await contacts(NIP.plain)).toEqual({
+      decision_maker_phone: '+48583461700',
+      key_contacts: [{ name: null, title: null, email: null, phone: '+48587511100', role: null, source: 'import' }],
+    });
+  });
+
+  test('re-importing the file does not repeat the numbers', async () => {
+    const line = `zz-columns;${NIP.plain};Firma;"22 111 22 33; 22 111 22 44"`;
+    await importCsv(['BAZA;NIP;Nazwa;Telefon', line]);
+    await importCsv(['BAZA;NIP;Nazwa;Telefon', line]);
+
+    const row = await contacts(NIP.plain);
+    expect(row.decision_maker_phone).toBe('22 111 22 33');
+    expect(row.key_contacts.map(c => c.phone)).toEqual(['22 111 22 44']);
+  });
+
+  test('a number with an extension stays whole', async () => {
+    await importCsv(['BAZA;NIP;Nazwa;Telefon', `zz-columns;${NIP.plain};Firma;"58 346 17 00, wew. 12"`]);
+
+    expect(await contacts(NIP.plain)).toEqual({ decision_maker_phone: '58 346 17 00, wew. 12', key_contacts: null });
+  });
+});
+
 describe('import — re-importing a file after a manual correction', () => {
   test('an address corrected by hand is not overwritten by the file', async () => {
     await importCsv(['BAZA;NIP;Nazwa;WWW', `zz-columns;${NIP.corrected};Firma;www.zly-adres.pl`]);
