@@ -55,10 +55,10 @@ const DECISION_MAKER_EDITABLE_FIELDS = [
 // may carry the decision_maker role, and that contact is what decision_maker_* holds.
 // Enforced here, not only by the checkbox in the UI (two tabs could send two of them).
 // Kilka numerów wpisanych w telefon jednej osoby zostaje przy niej pierwszy numer,
-// a kolejne stają się osobnymi kontaktami (prośba Adama z 17.12).
+// a kolejne stają się osobnymi kontaktami z jej imieniem i stanowiskiem, zaraz pod
+// nią (prośba Adama z 17.12).
 function normalizeKeyContacts(rawContacts) {
-  const contacts = [];
-  const extraPhones = [];
+  const rows = [];
   for (const c of rawContacts) {
     const [phone = null, ...morePhones] = splitPhoneNumbers(c.phone);
     const source = keptSource(c.source);
@@ -71,10 +71,18 @@ function normalizeKeyContacts(rawContacts) {
       ...(source ? { source } : {}),
     };
     if (!(contact.name || contact.title || contact.email || contact.phone)) continue;
-    contacts.push(contact);
-    extraPhones.push(...morePhones);
+    rows.push({ contact, morePhones });
   }
-  contacts.push(...phoneContactsToAdd(contacts, extraPhones, 'manual'));
+  // First numbers of everyone are known up front, so a number someone further down
+  // the list has does not become a duplicate.
+  const known = rows.map(r => r.contact);
+  const contacts = [];
+  for (const { contact, morePhones } of rows) {
+    contacts.push(contact);
+    const added = phoneContactsToAdd(known, morePhones, 'manual', contact);
+    known.push(...added);
+    contacts.push(...added);
+  }
 
   let decisionMaker = null;
   for (const contact of contacts) {
@@ -479,7 +487,7 @@ router.post('/import', upload.single('file'), async (req, res, next) => {
       // become separate contacts (kept by enrichment thanks to source 'import').
       const [dmPhone = null, ...extraPhones] =
         splitPhoneNumbers((isDeptAPhoneNumber ? dmDeptRaw : null) || getStr(row, phoneKey));
-      const importedContacts = phoneContactsToAdd([{ phone: dmPhone }], extraPhones, 'import');
+      const importedContacts = phoneContactsToAdd([{ phone: dmPhone }], extraPhones, 'import', { name: dmName, title: dmTitle });
       const dmEmail        = getStr(row, emailKey);
       const city           = getStr(row, cityKey);
       const voivodeship    = getStr(row, voivodeshipKey);
@@ -879,7 +887,7 @@ router.patch('/:id/contact',
                 END,
                 updated_at = NOW()
           WHERE id = $1 ${accessClause}
-          RETURNING id, decision_maker_name, decision_maker_phone, decision_maker_email, key_contacts`,
+          RETURNING id, decision_maker_name, decision_maker_title, decision_maker_phone, decision_maker_email, key_contacts`,
         params
       );
       if (!rows.length) return res.status(404).json({ error: 'Prospect not found' });
@@ -889,9 +897,14 @@ router.patch('/:id/contact',
         const existing = Array.isArray(prospect.key_contacts) ? prospect.key_contacts : [];
         // The decision maker's own number counts as known even when key_contacts lacks them.
         const added = phoneContactsToAdd(
-          [{ phone: prospect.decision_maker_phone }, ...existing], extraPhones, 'manual');
+          [{ phone: prospect.decision_maker_phone }, ...existing], extraPhones, 'manual',
+          { name: prospect.decision_maker_name, title: prospect.decision_maker_title });
         if (added.length) {
-          const keyContacts = [...existing, ...added];
+          // Right below the decision maker when they are on the list.
+          const dmIndex = existing.findIndex(c => c?.role === DECISION_MAKER_ROLE);
+          const keyContacts = dmIndex < 0
+            ? [...existing, ...added]
+            : [...existing.slice(0, dmIndex + 1), ...added, ...existing.slice(dmIndex + 1)];
           const { rows: [updated] } = await db.query(
             `UPDATE prospect_companies SET key_contacts = $2::jsonb, updated_at = NOW()
               WHERE id = $1 AND tenant_id = $3

@@ -123,7 +123,7 @@ describe('PATCH /:id/contact', () => {
     ]);
   });
 
-  test('kilka numerów po przecinku: pierwszy zostaje, kolejne to osobne kontakty', async () => {
+  test('kilka numerów po przecinku: pierwszy zostaje, kolejne to osobne kontakty z imieniem i stanowiskiem osoby decyzyjnej', async () => {
     const res = await patch(`/${ownProspectId}/contact`, {
       decision_maker_phone: '+48583461700, +48587511100; +48583461700',
     });
@@ -131,7 +131,7 @@ describe('PATCH /:id/contact', () => {
     expect(res.body.decision_maker_phone).toBe('+48583461700');
     expect(res.body.key_contacts).toEqual([
       { name: 'Anna AI', title: 'Handlowiec', email: 'anna@example.com', phone: null },
-      { name: null, title: null, email: null, phone: '+48587511100', role: null, source: 'manual' },
+      { name: 'Jan Stary', title: 'Prezes', email: null, phone: '+48587511100', role: null, source: 'manual' },
     ]);
     expect((await loadProspect(ownProspectId)).key_contacts).toEqual(res.body.key_contacts);
   });
