@@ -8,6 +8,7 @@ const app = require('../app');
 const db = require('../config/database');
 const { signAccessToken } = require('../middleware/auth');
 const { normalizeKeyContacts } = require('../routes/admin-prospects');
+const { keyContactsMergeSql } = require('../services/prospectKeyContacts');
 
 const OWN_TENANT_SLUG = 'zz-prospects-contacts-test';
 const OTHER_TENANT_SLUG = 'zz-prospects-contacts-other';
@@ -122,6 +123,26 @@ describe('PATCH /:id/contact', () => {
     ]);
   });
 
+  test('kilka numerów po przecinku: pierwszy zostaje, kolejne to osobne kontakty', async () => {
+    const res = await patch(`/${ownProspectId}/contact`, {
+      decision_maker_phone: '+48583461700, +48587511100; +48583461700',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.decision_maker_phone).toBe('+48583461700');
+    expect(res.body.key_contacts).toEqual([
+      { name: 'Anna AI', title: 'Handlowiec', email: 'anna@example.com', phone: null },
+      { name: null, title: null, email: null, phone: '+48587511100', role: null, source: 'manual' },
+    ]);
+    expect((await loadProspect(ownProspectId)).key_contacts).toEqual(res.body.key_contacts);
+  });
+
+  test('numer, który już jest na liście, nie dubluje się', async () => {
+    await patch(`/${ownProspectId}/contact`, { decision_maker_phone: '+48583461700, +48587511100' });
+    const res = await patch(`/${ownProspectId}/contact`, { decision_maker_phone: '+48 583 461 700, +48 587 511 100' });
+    expect(res.status).toBe(200);
+    expect(res.body.key_contacts.map(c => c.phone)).toEqual([null, '+48587511100']);
+  });
+
   test('bez pól → 400', async () => {
     const res = await patch(`/${ownProspectId}/contact`, {});
     expect(res.status).toBe(400);
@@ -177,8 +198,43 @@ describe('PATCH /:id/key-contacts', () => {
     expect(res.body.key_contacts).toEqual([]);
   });
 
+  test('25 kontaktów od AI i kolejny dopisany ręcznie zapisują się (dawny limit 20)', async () => {
+    const contacts = Array.from({ length: 25 }, (_, i) => ({ email: `ai${i}@example.com` }));
+    contacts.push({ name: 'Nowa Osoba', email: 'nowa@example.com', phone: '+48 600 100 200', source: 'manual' });
+    const res = await patch(`/${ownProspectId}/key-contacts`, { contacts });
+    expect(res.status).toBe(200);
+    expect(res.body.key_contacts).toHaveLength(26);
+    expect(res.body.key_contacts[25]).toMatchObject({ name: 'Nowa Osoba', source: 'manual' });
+  });
+
+  test('zostawia znane source, nieznane pomija', async () => {
+    const res = await patch(`/${ownProspectId}/key-contacts`, {
+      contacts: [
+        { name: 'Ręczny', source: 'manual' },
+        { name: 'Z pliku', source: 'import' },
+        { name: 'Obcy', source: 'hacker' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.key_contacts.map(c => c.source)).toEqual(['manual', 'import', undefined]);
+  });
+
+  test('kilka numerów w telefonie kontaktu → kolejne numery jako osobne kontakty', async () => {
+    const res = await patch(`/${ownProspectId}/key-contacts`, {
+      contacts: [
+        { name: 'Biuro', email: 'biuro@example.com', phone: '22 111 22 33, 22 111 22 44' },
+        { name: 'Ewa', phone: '22 111 22 44' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.key_contacts).toEqual([
+      { name: 'Biuro', title: null, email: 'biuro@example.com', phone: '22 111 22 33', role: null },
+      { name: 'Ewa', title: null, email: null, phone: '22 111 22 44', role: null },
+    ]);
+  });
+
   test.each([
-    ['ponad 20 kontaktów', { contacts: Array.from({ length: 21 }, (_, i) => ({ name: `Osoba ${i}` })) }],
+    ['ponad 200 kontaktów', { contacts: Array.from({ length: 201 }, (_, i) => ({ name: `Osoba ${i}` })) }],
     ['nieznana rola', { contacts: [{ name: 'X', role: 'owner' }] }],
     ['za długie imię', { contacts: [{ name: 'a'.repeat(201) }] }],
     ['za długi telefon', { contacts: [{ phone: '1'.repeat(51) }] }],
@@ -223,6 +279,47 @@ describe('POST /:id/to-lead po edycji kontaktów', () => {
       'SELECT phone FROM crm_leads WHERE id = $1', [res.body.crm_lead_id],
     );
     expect(rows[0].phone).toBe('+48 444');
+  });
+});
+
+describe('keyContactsMergeSql — wzbogacenie i Re-process', () => {
+  const MANUAL = { name: 'Ręczny', title: null, email: 'reczny@example.com', phone: '+48 600 100 200', role: null, source: 'manual' };
+  const IMPORTED = { name: null, title: null, email: null, phone: '+48587511100', role: null, source: 'import' };
+  const OLD_AI = { name: 'Stary AI', title: null, email: 'stary@example.com', phone: null };
+
+  async function merge(found) {
+    await db.query('UPDATE prospect_companies SET key_contacts = $2::jsonb WHERE id = $1',
+      [ownProspectId, JSON.stringify([OLD_AI, MANUAL, IMPORTED])]);
+    const { rows: [row] } = await db.query(
+      `UPDATE prospect_companies SET key_contacts = ${keyContactsMergeSql('$2')} WHERE id = $1 RETURNING key_contacts`,
+      [ownProspectId, found === null ? null : JSON.stringify(found)],
+    );
+    return row.key_contacts;
+  }
+
+  test('kontakty AI są podmieniane, ręczne i z importu zostają na końcu', async () => {
+    const fresh = { name: 'Nowy AI', title: null, email: 'nowy@example.com', phone: null };
+    expect(await merge([fresh])).toEqual([fresh, MANUAL, IMPORTED]);
+  });
+
+  test('kontakt AI z tym samym e-mailem lub numerem co ręczny wypada', async () => {
+    expect(await merge([
+      { name: null, title: null, email: 'RECZNY@example.com', phone: null },
+      { name: null, title: null, email: null, phone: '+48 587 511 100' },
+    ])).toEqual([MANUAL, IMPORTED]);
+  });
+
+  test('Re-process (bez nowych kontaktów) zostawia tylko ręczne i z importu', async () => {
+    expect(await merge(null)).toEqual([MANUAL, IMPORTED]);
+  });
+
+  test('bez ręcznych kontaktów i bez nowych → NULL, jak wcześniej', async () => {
+    await db.query('UPDATE prospect_companies SET key_contacts = $2::jsonb WHERE id = $1', [ownProspectId, JSON.stringify([OLD_AI])]);
+    const { rows: [row] } = await db.query(
+      `UPDATE prospect_companies SET key_contacts = ${keyContactsMergeSql('NULL')} WHERE id = $1 RETURNING key_contacts`,
+      [ownProspectId],
+    );
+    expect(row.key_contacts).toBeNull();
   });
 });
 

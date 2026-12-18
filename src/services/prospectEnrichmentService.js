@@ -27,6 +27,7 @@ const gusRegon   = require('./gusRegonService');
 const { normalizeWebsiteUrl, normalizeLinkedinUrl } = require('../utils/urlUtils');
 const { publicOnlyLookup, assertPublicHost } = require('../utils/publicOnlyLookup');
 const tenantIcpConfigService = require('./tenantIcpConfigService');
+const { keyContactsMergeSql } = require('./prospectKeyContacts');
 
 const KRS_BASE        = 'https://api-krs.ms.gov.pl/api/krs';
 const { callAi } = require('./ai/aiClient');
@@ -5166,7 +5167,8 @@ async function enrichOne(prospectId, opts = {}) {
         icp_bonus_signals         = $15,
         icp_downgrade_flags       = $16,
         ai_summary                = $17,
-        key_contacts              = $18,
+        -- Kontakty od AI podmieniamy; dopisane ręcznie i z pliku importu zostają.
+        key_contacts              = ${keyContactsMergeSql('$18')},
         enrichment_log            = $19,
         fb_about                  = COALESCE($20, fb_about),
         fb_category               = COALESCE($21, fb_category),

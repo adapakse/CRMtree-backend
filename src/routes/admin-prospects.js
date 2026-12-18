@@ -26,6 +26,8 @@ const enrichSvc = require('../services/prospectEnrichmentService');
 const discoverySvc = require('../services/competitorDiscoveryService');
 const tenantIcpConfigService = require('../services/tenantIcpConfigService');
 const { normalizeWebsiteUrl, normalizeLinkedinUrl } = require('../utils/urlUtils');
+const { splitPhoneNumbers } = require('../utils/phoneList');
+const { keptSource, phoneContactsToAdd, keyContactsMergeSql } = require('../services/prospectKeyContacts');
 
 // Kontakty z AI bywają dłuższe niż kolumny crm_leads/crm_lead_contacts (np. stanowisko
 // albo dwa numery w jednym polu) — bez przycięcia INSERT leciałby 22001.
@@ -38,7 +40,9 @@ function cut(value, maxLength) {
 // the decision maker from key_contacts is copied into them, so key contacts share the limits.
 const CONTACT_TEXT_MAX_LENGTH = 200;
 const CONTACT_PHONE_MAX_LENGTH = 50;
-const MAX_KEY_CONTACTS = 20;
+// AI zapisuje do 25 kontaktów (mergeContacts), a handlowiec dopisuje kolejne ręcznie —
+// limit tylko chroni przed przypadkowym zapisem tysięcy pozycji w jednym żądaniu.
+const MAX_KEY_CONTACTS = 200;
 const DECISION_MAKER_ROLE = 'decision_maker';
 
 const DECISION_MAKER_EDITABLE_FIELDS = [
@@ -50,16 +54,27 @@ const DECISION_MAKER_EDITABLE_FIELDS = [
 // key_contacts and the flat decision_maker_* columns are one model: exactly one contact
 // may carry the decision_maker role, and that contact is what decision_maker_* holds.
 // Enforced here, not only by the checkbox in the UI (two tabs could send two of them).
+// Kilka numerów wpisanych w telefon jednej osoby zostaje przy niej pierwszy numer,
+// a kolejne stają się osobnymi kontaktami (prośba Adama z 17.12).
 function normalizeKeyContacts(rawContacts) {
-  const contacts = rawContacts
-    .map(c => ({
+  const contacts = [];
+  const extraPhones = [];
+  for (const c of rawContacts) {
+    const [phone = null, ...morePhones] = splitPhoneNumbers(c.phone);
+    const source = keptSource(c.source);
+    const contact = {
       name:  c.name  || null,
       title: c.title || null,
       email: c.email || null,
-      phone: c.phone || null,
+      phone,
       role:  c.role === DECISION_MAKER_ROLE ? DECISION_MAKER_ROLE : null,
-    }))
-    .filter(c => c.name || c.title || c.email || c.phone);
+      ...(source ? { source } : {}),
+    };
+    if (!(contact.name || contact.title || contact.email || contact.phone)) continue;
+    contacts.push(contact);
+    extraPhones.push(...morePhones);
+  }
+  contacts.push(...phoneContactsToAdd(contacts, extraPhones, 'manual'));
 
   let decisionMaker = null;
   for (const contact of contacts) {
@@ -460,7 +475,11 @@ router.post('/import', upload.single('file'), async (req, res, next) => {
       const dmDeptRaw      = getStr(row, dmDeptKey);
       const isDeptAPhoneNumber = !!dmDeptRaw && /^[\d\s+()./-]{7,}$/.test(dmDeptRaw);
       const dmDept         = isDeptAPhoneNumber ? null : dmDeptRaw;
-      const dmPhone        = (isDeptAPhoneNumber ? dmDeptRaw : null) || getStr(row, phoneKey);
+      // Several numbers in one cell: the first is the decision maker's, the rest
+      // become separate contacts (kept by enrichment thanks to source 'import').
+      const [dmPhone = null, ...extraPhones] =
+        splitPhoneNumbers((isDeptAPhoneNumber ? dmDeptRaw : null) || getStr(row, phoneKey));
+      const importedContacts = phoneContactsToAdd([{ phone: dmPhone }], extraPhones, 'import');
       const dmEmail        = getStr(row, emailKey);
       const city           = getStr(row, cityKey);
       const voivodeship    = getStr(row, voivodeshipKey);
@@ -478,9 +497,9 @@ router.post('/import', upload.single('file'), async (req, res, next) => {
              city, voivodeship, pkd_id, pkd_description,
              source_database, facebook_url,
              linkedin_url, decision_maker_linkedin, decision_maker_facebook,
-             group_id, imported_by
+             group_id, imported_by, key_contacts
            )
-           VALUES ($1,$2,$3,$4,$5,$6,$29,$7,$30,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+           VALUES ($1,$2,$3,$4,$5,$6,$29,$7,$30,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$31::jsonb)
            ON CONFLICT (tenant_id, nip) DO UPDATE SET
              regon                = COALESCE(EXCLUDED.regon,         prospect_companies.regon),
              company_name         = COALESCE(EXCLUDED.company_name,  prospect_companies.company_name),
@@ -525,6 +544,22 @@ router.post('/import', upload.single('file'), async (req, res, next) => {
              decision_maker_facebook   = COALESCE(EXCLUDED.decision_maker_facebook,   prospect_companies.decision_maker_facebook),
              group_id             = COALESCE(prospect_companies.group_id,    EXCLUDED.group_id),
              imported_by          = COALESCE(prospect_companies.imported_by, EXCLUDED.imported_by),
+             -- Re-import: numbers from the file join the existing list, without repeats.
+             key_contacts         = CASE
+               WHEN EXCLUDED.key_contacts IS NULL THEN prospect_companies.key_contacts
+               WHEN jsonb_typeof(prospect_companies.key_contacts) = 'array' THEN
+                 prospect_companies.key_contacts || COALESCE((
+                   SELECT jsonb_agg(added.contact)
+                     FROM jsonb_array_elements(EXCLUDED.key_contacts) AS added(contact)
+                    WHERE NOT EXISTS (
+                      SELECT 1 FROM jsonb_array_elements(prospect_companies.key_contacts) AS known(contact)
+                       WHERE regexp_replace(COALESCE(known.contact->>'phone', ''), '\\D', '', 'g')
+                           = regexp_replace(added.contact->>'phone', '\\D', '', 'g'))
+                      AND regexp_replace(COALESCE(prospect_companies.decision_maker_phone, ''), '\\D', '', 'g')
+                          <> regexp_replace(added.contact->>'phone', '\\D', '', 'g')
+                 ), '[]'::jsonb)
+               ELSE EXCLUDED.key_contacts
+             END,
              enrichment_status    = CASE
                WHEN EXCLUDED.website_url IS NOT NULL
                 AND (prospect_companies.website_url IS NULL
@@ -547,6 +582,7 @@ router.post('/import', upload.single('file'), async (req, res, next) => {
             importerGroupId, req.user.id,
             websiteUrl ? 'csv_import' : null,
             employmentRange,
+            importedContacts.length ? JSON.stringify(importedContacts) : null,
           ]
         );
         if (result.rows[0]?.inserted) added++;
@@ -814,9 +850,12 @@ router.patch('/:id/contact',
       const params = [req.params.id];
       const sets = [];
       const keyContactPatch = {};
+      // "nr1, nr2" w telefonie osoby decyzyjnej: pierwszy numer zostaje w polu,
+      // kolejne dopisujemy niżej jako osobne kontakty.
+      const [firstPhone = null, ...extraPhones] = splitPhoneNumbers(req.body.decision_maker_phone);
       for (const { column, contactKey } of DECISION_MAKER_EDITABLE_FIELDS) {
         if (req.body[column] === undefined) continue;
-        const value = req.body[column] || null;
+        const value = column === 'decision_maker_phone' ? firstPhone : (req.body[column] || null);
         params.push(value);
         sets.push(`${column} = $${params.length}`);
         keyContactPatch[contactKey] = value;
@@ -844,7 +883,25 @@ router.patch('/:id/contact',
         params
       );
       if (!rows.length) return res.status(404).json({ error: 'Prospect not found' });
-      res.json(rows[0]);
+
+      const prospect = rows[0];
+      if (extraPhones.length) {
+        const existing = Array.isArray(prospect.key_contacts) ? prospect.key_contacts : [];
+        // The decision maker's own number counts as known even when key_contacts lacks them.
+        const added = phoneContactsToAdd(
+          [{ phone: prospect.decision_maker_phone }, ...existing], extraPhones, 'manual');
+        if (added.length) {
+          const keyContacts = [...existing, ...added];
+          const { rows: [updated] } = await db.query(
+            `UPDATE prospect_companies SET key_contacts = $2::jsonb, updated_at = NOW()
+              WHERE id = $1 AND tenant_id = $3
+              RETURNING key_contacts`,
+            [prospect.id, JSON.stringify(keyContacts), req.user.tenant_id]
+          );
+          prospect.key_contacts = updated.key_contacts;
+        }
+      }
+      res.json(prospect);
     } catch (err) { next(err); }
   }
 );
@@ -960,7 +1017,8 @@ router.post('/:id/re-process',
            icp_bonus_signals       = NULL,
            icp_downgrade_flags     = NULL,
            ai_summary             = NULL,
-           key_contacts           = NULL,
+           -- AI szuka kontaktów od nowa; dopisane ręcznie i z pliku importu zostają.
+           key_contacts           = ${keyContactsMergeSql('NULL')},
            legal_form             = NULL,
            registered_address     = NULL,
            registration_date      = NULL,
