@@ -54,7 +54,11 @@ function keyContactsMergeSql(foundContactsSql) {
                  AND lower(kept.contact->>'email') = lower(item.contact->>'email'))
              OR (regexp_replace(COALESCE(kept.contact->>'phone', ''), '\\D', '', 'g') <> ''
                  AND regexp_replace(COALESCE(kept.contact->>'phone', ''), '\\D', '', 'g')
-                   = regexp_replace(COALESCE(item.contact->>'phone', ''), '\\D', '', 'g')))
+                   = regexp_replace(COALESCE(item.contact->>'phone', ''), '\\D', '', 'g')
+                 -- Ten sam numer (np. centrala) nie wyrzuca osoby od AI z imieniem lub e-mailem,
+                 -- gdy zachowany kontakt to sam numer bez imienia.
+                 AND (COALESCE(kept.contact->>'name', '') <> ''
+                      OR (COALESCE(item.contact->>'name', '') = '' AND COALESCE(item.contact->>'email', '') = ''))))
     )
     SELECT jsonb_agg(contact ORDER BY grp, position)
       FROM (SELECT contact, position, 1 AS grp FROM found
