@@ -358,8 +358,23 @@ async function sendToAnalysis(callLogId) {
     return;
   }
 
-  callAnalysisService.analyzeOne(call.tenant_id, call.nip).catch(err =>
+  analyzeInBackground(call);
+}
+
+function analyzeInBackground(call, options) {
+  callAnalysisService.analyzeOne(call.tenant_id, call.nip, options).catch(err =>
     logger.warn('[PBX] Analysis after a call failed', { callLogId: call.id, error: err.message }));
+}
+
+/** A note written after the call went to the analysis: added to the same call and analysed again. */
+async function sendLateNote(call) {
+  try {
+    await callAnalysisService.appendNoteToCompany(call.tenant_id, call.nip, call.note);
+  } catch (err) {
+    logger.warn('[PBX] Late note not sent to the analysis', { callLogId: call.id, error: err.message });
+    return;
+  }
+  analyzeInBackground(call, { repeatedSince: call.analysis_sent_at });
 }
 
 // ── Transcript queue ──────────────────────────────────────────────
@@ -500,7 +515,8 @@ async function saveNote({ tenantId, userId }, callLogId, note) {
     await db.query('UPDATE crm_partner_activities SET body = $2 WHERE id = $1 AND tenant_id = $3', [call.partner_activity_id, note, tenantId]);
   }
   // While the transcript is pending, the note goes to the analysis together with it.
-  if (call.transcript_status !== 'pending') await sendToAnalysis(call.id);
+  if (call.analysis_sent_at) await sendLateNote(call);
+  else if (call.transcript_status !== 'pending') await sendToAnalysis(call.id);
   return call;
 }
 

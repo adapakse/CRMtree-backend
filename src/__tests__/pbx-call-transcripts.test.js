@@ -4,11 +4,13 @@
 // backend job, sent to the analysis, visible only inside the tenant.
 
 jest.mock('axios');
+jest.mock('../services/ai/aiClient', () => ({ ...jest.requireActual('../services/ai/aiClient'), callAi: jest.fn() }));
 const axios   = require('axios');
 const request = require('supertest');
 const app     = require('../app');
 const db      = require('../config/database');
 const { signAccessToken } = require('../middleware/auth');
+const { callAi } = require('../services/ai/aiClient');
 const callAnalysisService = require('../services/callAnalysisService');
 const service = require('../services/pbxTranscriptService');
 const { copyLeadActivitiesToPartner } = require('../services/entityAttachmentService');
@@ -23,6 +25,7 @@ const DONE = {
 };
 
 let tenantId, otherTenantId, rep, colleague, stranger, leadId, partnerId;
+const realAnalyzeOne = callAnalysisService.analyzeOne;
 let analyzeOne;
 const auth = user => ({ Authorization: `Bearer ${signAccessToken(user)}` });
 
@@ -232,6 +235,39 @@ test('only the caller can add a note; it is analysed together with the transcrip
   await runQueue();
   const { rows: [company] } = await db.query('SELECT notes_text FROM call_analysis_companies WHERE tenant_id = $1', [tenantId]);
   expect(company.notes_text).toMatch(/Oddzwonić\n\n\[rep Test\] Dzień dobry/);
+});
+
+test('a note added after the analysis joins the same call and is analysed again', async () => {
+  const { body: { id } } = await logCall();
+  axios.get.mockResolvedValue({ data: DONE });
+  await runQueue();
+  await passNoteWait();
+  await request(app).patch(`/api/pbx/call-log/${id}/note`).set(auth(rep)).send({ note: 'Oddzwonić w piątek' }).expect(200);
+  const { rows: [company] } = await db.query(
+    'SELECT notes_text, calls_count, analysis_status FROM call_analysis_companies WHERE tenant_id = $1', [tenantId]);
+  expect(company).toMatchObject({ calls_count: 1, analysis_status: 'pending' });
+  expect(company.notes_text).toMatch(/Świetnie\n\n---\n\nOddzwonić w piątek$/);
+  expect(analyzeOne).toHaveBeenCalledTimes(2);
+});
+
+test('the second analysis of a call moves its follow-up instead of adding another', async () => {
+  analyzeOne.mockImplementation(realAnalyzeOne);
+  const answer = followUpDate => ({ content: JSON.stringify({ score: 60, summary: 'x', follow_up_required: true, follow_up_date_iso: followUpDate }) });
+  const inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  callAi.mockResolvedValueOnce(answer(inDays(10))).mockResolvedValueOnce(answer(inDays(20)));
+
+  const { body: { id } } = await logCall();
+  axios.get.mockResolvedValue({ data: DONE });
+  await runQueue();
+  await passNoteWait();
+  await analyzeOne.mock.results[0].value;
+  await request(app).patch(`/api/pbx/call-log/${id}/note`).set(auth(rep)).send({ note: 'Jednak później' }).expect(200);
+  await analyzeOne.mock.results[1].value;
+
+  const { rows: tasks } = await db.query(
+    `SELECT activity_at FROM crm_lead_activities WHERE lead_id = $1 AND type = 'task'`, [leadId]);
+  expect(tasks.map(task => task.activity_at.toISOString().slice(0, 10))).toEqual([inDays(20)]);
+  analyzeOne.mockResolvedValue({ status: 'done' });
 });
 
 test('the tab lists answered calls of the lead or the partner', async () => {

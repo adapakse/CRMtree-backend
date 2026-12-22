@@ -20,7 +20,8 @@ paths:
   tłumaczy te znaczniki, więc nie zmieniaj ich i nie tłumacz w backendzie.
 - Gotowa transkrypcja (i notatka handlowca) idzie raz do analizatora rozmów, gdy NIP ma 10 cyfr
   (`analysis_sent_at`). Analiza czeka na notatkę do 10 minut od końca rozmowy; późniejsza notatka
-  do niej nie trafia, bo druga analiza kosztuje i dubluje zadanie follow-up. To płatne wywołanie AI na każdą taką rozmowę.
+  dopisuje się do tej samej rozmowy i uruchamia analizę drugi raz (tak jak w WorkTrips.doc);
+  otwarte zadanie follow-up z pierwszej analizy zmienia wtedy termin, drugie nie powstaje. To płatne wywołanie AI na każdą taką rozmowę.
 - Karty leada i partnera oznaczają te aktywności `is_softphone_call`; frontend pokazuje je tylko
   w zakładce „Transkrypcje rozmów”.
 

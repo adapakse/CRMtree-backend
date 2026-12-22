@@ -531,7 +531,22 @@ function computeFollowUpReminder(followUpDate, today = new Date()) {
   return { activityAt, reminderType: '1d_before', reminderAt: `${toDateStr(dayBefore)}T07:00:00Z` };
 }
 
-async function createFollowUpActivity(tenantId, nip, followUpDate, salespersonId, summary) {
+/** Moves the open follow-up created since the given moment. Returns whether there was one. */
+async function moveOpenFollowUp(tenantId, nip, since, { body, activityAt, reminderType, reminderAt }) {
+  for (const table of ['crm_partner_activities', 'crm_lead_activities']) {
+    const { rowCount } = await db.query(
+      `UPDATE ${table}
+          SET body = $4, activity_at = $5::timestamptz, reminder_type = $6, reminder_at = $7::timestamptz,
+              reminder_sent = false, updated_at = NOW()
+        WHERE tenant_id = $1 AND call_analysis_nip = $2 AND created_at >= $3 AND type = 'task' AND status = 'new'`,
+      [tenantId, nip, since, body, activityAt, reminderType, reminderAt]
+    );
+    if (rowCount) return true;
+  }
+  return false;
+}
+
+async function createFollowUpActivity(tenantId, nip, followUpDate, salespersonId, summary, { moveCreatedSince = null } = {}) {
   try {
     const digits = String(nip).replace(/\D/g, '');
     if (!digits || digits.length !== 10) return;
@@ -549,6 +564,8 @@ async function createFollowUpActivity(tenantId, nip, followUpDate, salespersonId
     const title = 'Follow-up telefoniczny';
     const body  = summary || null;
     const { activityAt, reminderType, reminderAt } = computeFollowUpReminder(followUpDate);
+
+    if (moveCreatedSince && await moveOpenFollowUp(tenantId, digits, moveCreatedSince, { body, activityAt, reminderType, reminderAt })) return;
 
     if (partnerRows.length) {
       await db.query(
@@ -655,7 +672,20 @@ async function addCallNote(tenantId, { nip, companyName, city, note, callDate, u
   return existingRows.length > 0;
 }
 
-async function analyzeOne(tenantId, nip) {
+/** Adds text to a call already counted by addCallNote — the same call, so calls_count stays. */
+async function appendNoteToCompany(tenantId, nip, note) {
+  await db.query(
+    `UPDATE call_analysis_companies
+        SET notes_text      = CONCAT_WS(E'\\n\\n---\\n\\n', notes_text, $3::text),
+            analysis_status = CASE WHEN analysis_status IN ('hold', 'archived') THEN analysis_status ELSE 'pending' END,
+            updated_at      = NOW()
+      WHERE tenant_id = $1 AND nip = $2`,
+    [tenantId, nip, note]
+  );
+}
+
+/** repeatedSince: the same call was already analysed then, so its open follow-up is moved instead of adding another. */
+async function analyzeOne(tenantId, nip, { repeatedSince = null } = {}) {
   try {
     await db.query(
       `UPDATE call_analysis_companies SET analysis_status = 'analyzing', updated_at = NOW() WHERE tenant_id = $1 AND nip = $2`,
@@ -774,7 +804,7 @@ async function analyzeOne(tenantId, nip) {
 
     // Utwórz zadanie follow-up na Lead/Partner (jeśli jest data i istnieje encja)
     if (followUpDate) {
-      await createFollowUpActivity(tenantId, nip, followUpDate, taskOwnerId, parsed.summary || null);
+      await createFollowUpActivity(tenantId, nip, followUpDate, taskOwnerId, parsed.summary || null, { moveCreatedSince: repeatedSince });
     }
 
     logger.info('[CallAnalysis] Done', { tenantId, nip, score, followUpDate });
@@ -851,4 +881,4 @@ function isBatchRunning() {
 
 function getSystemPrompt() { return SYSTEM_PROMPT; }
 
-module.exports = { runBatch, runBatchForNips, getBatchProgress, isBatchRunning, analyzeOne, addCallNote, getSystemPrompt, computeFollowUpDate, computeFollowUpReminder, parseIsoFollowUpDate };
+module.exports = { runBatch, runBatchForNips, getBatchProgress, isBatchRunning, analyzeOne, addCallNote, appendNoteToCompany, getSystemPrompt, computeFollowUpDate, computeFollowUpReminder, parseIsoFollowUpDate };
