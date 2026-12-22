@@ -21,6 +21,7 @@ const leadCreateService = require('../services/leadCreateService');
 const { leadCreateRules } = require('../middleware/lead-create-rules');
 const email          = require('../utils/email');
 const pushService    = require('../services/pushService');
+const pbxTranscriptService = require('../services/pbxTranscriptService');
 const { resolveLocale } = require('../config/locales');
 const { translate } = require('../utils/i18n');
 const { notifyNewOwner } = require('../services/crmOwnerNotification');
@@ -45,6 +46,9 @@ router.get('/',
     query('close_date_to').optional().isDate(),
     query('created_from').optional().isDate(),
     query('created_to').optional().isDate(),
+    query('last_activity_from').optional().isDate(),
+    query('last_activity_to').optional().isDate(),
+    query('no_activity').optional().isBoolean().toBoolean(),
     query('lost_reason').optional().isString().trim(),
     query('hold_only').optional().isBoolean().toBoolean(),
     query('page').optional().isInt({ min: 1 }).toInt(),
@@ -127,6 +131,17 @@ router.get('/',
       if (req.query.created_to) {
         params.push(req.query.created_to);
         where += ` AND l.created_at < ($${params.length}::date + interval '1 day')`;
+      }
+      if (req.query.last_activity_from) {
+        params.push(req.query.last_activity_from);
+        where += ` AND l.last_activity_at >= $${params.length}::date`;
+      }
+      if (req.query.last_activity_to) {
+        params.push(req.query.last_activity_to);
+        where += ` AND l.last_activity_at < ($${params.length}::date + interval '1 day')`;
+      }
+      if (req.query.no_activity === true) {
+        where += ` AND l.last_activity_at IS NULL`;
       }
       if (req.query.lost_reason) {
         params.push(req.query.lost_reason);
@@ -657,7 +672,7 @@ router.get('/report',
       }
       const actWhere = 'WHERE ' + actConds.join(' AND ');
 
-      const [kpiRes, funnelRes, monthlyActiveRes, monthlyWonRes, byRepRes, bySourceRes, lostRes, velocityRes, actByRepRes] = await Promise.all([
+      const [kpiRes, funnelRes, monthlyActiveRes, monthlyWonRes, byRepRes, bySourceRes, lostRes, velocityRes, actByRepRes, weeklyNewRes] = await Promise.all([
 
         // KPI zbiorcze — wartości przeliczane na PLN wg kursów walut
         db.query(`
@@ -837,6 +852,14 @@ router.get('/report',
               ORDER BY rep_name NULLS LAST, a.type, a.source
             `, actParams)
           : Promise.resolve({ rows: [] }),
+
+        db.query(`
+          SELECT TO_CHAR(DATE_TRUNC('week', l.created_at), 'YYYY-MM-DD') AS week_start,
+                 COUNT(*)::int AS count
+          FROM crm_leads l ${where}
+          GROUP BY week_start
+          ORDER BY week_start
+        `, params),
       ]);
 
       // Scalenie trendu: aktywne po dacie kwalifikacji + wygrane po dacie wygranej
@@ -862,6 +885,7 @@ router.get('/report',
         lost_reasons:    lostRes.rows,
         stage_velocity:  velocityRes.rows,
         activity_by_rep: actByRepRes.rows,
+        new_leads_weekly: weeklyNewRes.rows,
       });
     } catch (err) { next(err); }
   }
@@ -1057,7 +1081,8 @@ router.get('/:id',
                  'is_read',a.is_read,
                  'reminder_type',a.reminder_type,'reminder_at',a.reminder_at,
                  'reminder_sent',a.reminder_sent,'priority',a.priority,
-                 'call_analysis_nip',a.call_analysis_nip
+                 'call_analysis_nip',a.call_analysis_nip,
+                 'is_softphone_call',EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.lead_activity_id = a.id)
                ) AS act
                FROM crm_lead_activities a
                LEFT JOIN users au  ON au.id  = a.created_by  AND au.tenant_id  = $2
@@ -1352,8 +1377,8 @@ router.put('/:id/hold',
       if (!taskId) {
         const { rows: taskRows } = await db.query(
           `INSERT INTO crm_lead_activities
-             (lead_id, type, title, body, activity_at, assigned_to, status, reminder_type, reminder_at, reminder_sent, created_by, tenant_id)
-           VALUES ($1,'task',$2,$3,$4,$5,'new','1d_before',$6,false,$7,$8)
+             (lead_id, type, title, body, activity_at, assigned_to, status, reminder_type, reminder_at, reminder_sent, created_by, tenant_id, counts_as_activity)
+           VALUES ($1,'task',$2,$3,$4,$5,'new','1d_before',$6,false,$7,$8,false)
            RETURNING id`,
           [id, taskTitle, taskBody, dueAt, lead.assigned_to, reminderAt, req.user.id, req.tenantId]
         );
@@ -1511,7 +1536,8 @@ router.get('/:id/activities',
       const { rows } = await db.query(`
         SELECT a.*, u.display_name AS created_by_name, au.display_name AS assigned_to_name,
                (SELECT COUNT(*) FROM entity_attachments ea
-                 WHERE ea.lead_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count
+                 WHERE ea.lead_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
+               EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.lead_activity_id = a.id) AS is_softphone_call
         FROM crm_lead_activities a
         LEFT JOIN users u  ON u.id  = a.created_by  AND u.tenant_id  = $2
         LEFT JOIN users au ON au.id = a.assigned_to AND au.tenant_id = $2
@@ -1520,6 +1546,25 @@ router.get('/:id/activities',
       `, [id, req.tenantId]);
 
       res.json(rows);
+    } catch (err) { next(err); }
+  }
+);
+
+router.get('/:id/call-transcripts',
+  requireFeature('pbx'),
+  crmScope,
+  [param('id').isInt()], validate,
+  async (req, res, next) => {
+    try {
+      const id = parseInt(req.params.id);
+      const params = [id];
+      const scope = req.scopeFilter('l', 'assigned_to', params);
+      params.push(req.tenantId);
+      const { rows: lead } = await db.query(
+        `SELECT id FROM crm_leads l WHERE l.id = $1 ${scope} AND l.tenant_id = $${params.length}`, params
+      );
+      if (!lead.length) return res.status(404).json({ error: 'Lead not found' });
+      res.json(await pbxTranscriptService.listForCompany(req.tenantId, { leadId: id }));
     } catch (err) { next(err); }
   }
 );

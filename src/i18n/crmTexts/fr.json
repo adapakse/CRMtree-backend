@@ -20,5 +20,10 @@
     "cancelledComment": "Mise en attente levée",
     "taskBody": "La mise en attente a pris fin le {until}. Motif : {reason}",
     "taskTitle": "Reprendre les actions commerciales — fin de la mise en attente"
+  },
+  "softphone": {
+    "incomingTitle": "Appel entrant de {number}",
+    "outgoingTitle": "Appel sortant vers {number}",
+    "unknownNumber": "Numéro inconnu"
   }
 }

@@ -78,58 +78,16 @@ router.post('/upsert-from-call', async (req, res, next) => {
     if (nip.length !== 10) return res.status(400).json({ error: 'Nieprawidłowy NIP (wymagane 10 cyfr)' });
     if (!note || !String(note).trim()) return res.status(400).json({ error: 'Brak treści notatki' });
 
-    const { rows: groupRows } = await db.query(
-      `SELECT group_id FROM user_group_roles
-       WHERE user_id = $1 AND access_level = 'full'
-       ORDER BY group_id LIMIT 1`,
-      [req.user.id]
-    );
-    const groupId = groupRows[0]?.group_id || null;
-
-    const callDate     = call_date ? String(call_date).slice(0, 10) : null;
-    const callDatetime = call_date ? String(call_date).slice(0, 16) : null;
-    const noteText = (callDatetime ? `[CALL_DATE:${callDatetime}]\n` : '') + String(note).trim();
-
-    // Sprawdź czy rekord już istnieje (przed upsert)
-    const { rows: existRows } = await db.query(
-      `SELECT 1 FROM call_analysis_companies WHERE tenant_id = $1 AND nip = $2`, [req.tenantId, nip]
-    );
-    const wasExisting = existRows.length > 0;
-
-    // salesperson_id: z requesta lub z zalogowanego usera
-    const spId = salesperson_id || req.user.id || null;
-    // salesperson_name: z requesta lub display_name zalogowanego usera
-    const spName = salesperson_name || salesperson || null;
-
-    await db.query(`
-      INSERT INTO call_analysis_companies
-        (tenant_id, nip, company_name, city, calls_count, notes_text, group_id, imported_by,
-         salesperson, salesperson_id, salesperson_name,
-         first_call_date, last_call_date, last_call_end_date, analysis_status)
-      VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9::uuid, $10, $11::date, $11::date, $11::date, 'pending')
-      ON CONFLICT (tenant_id, nip) DO UPDATE SET
-        company_name       = COALESCE(call_analysis_companies.company_name, EXCLUDED.company_name),
-        city               = COALESCE(call_analysis_companies.city, EXCLUDED.city),
-        salesperson        = COALESCE(EXCLUDED.salesperson, call_analysis_companies.salesperson),
-        salesperson_id     = COALESCE(EXCLUDED.salesperson_id, call_analysis_companies.salesperson_id),
-        salesperson_name   = COALESCE(EXCLUDED.salesperson_name, call_analysis_companies.salesperson_name),
-        calls_count        = call_analysis_companies.calls_count + 1,
-        last_call_date     = GREATEST(call_analysis_companies.last_call_date, EXCLUDED.last_call_date),
-        last_call_end_date = GREATEST(call_analysis_companies.last_call_end_date, EXCLUDED.last_call_end_date),
-        first_call_date    = CASE
-          WHEN call_analysis_companies.first_call_date IS NULL THEN EXCLUDED.first_call_date
-          ELSE LEAST(call_analysis_companies.first_call_date, EXCLUDED.first_call_date) END,
-        notes_text         = CASE
-          WHEN call_analysis_companies.notes_text IS NULL THEN EXCLUDED.notes_text
-          WHEN EXCLUDED.notes_text IS NULL   THEN call_analysis_companies.notes_text
-          ELSE call_analysis_companies.notes_text || E'\\n\\n---\\n\\n' || EXCLUDED.notes_text END,
-        analysis_status    = CASE
-          WHEN call_analysis_companies.analysis_status IN ('hold', 'archived')
-            THEN call_analysis_companies.analysis_status
-          ELSE 'pending' END,
-        updated_at         = NOW()
-    `, [req.tenantId, nip, company_name || null, city || null, noteText, groupId, req.user.id,
-        spName, spId, spName, callDate]);
+    const wasExisting = await callAnalysisSvc.addCallNote(req.tenantId, {
+      nip,
+      companyName:     company_name,
+      city,
+      note,
+      callDate:        call_date,
+      userId:          req.user.id,
+      salespersonId:   salesperson_id || req.user.id,
+      salespersonName: salesperson_name || salesperson,
+    });
 
     res.json({ nip, was_existing: wasExisting });
 

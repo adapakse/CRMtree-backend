@@ -18,6 +18,7 @@ const { validate } = require("../middleware/errorHandler");
 const config   = require("../config");
 const email    = require("../utils/email");
 const pushService = require("../services/pushService");
+const pbxTranscriptService = require("../services/pbxTranscriptService");
 const { resolveLocale } = require("../config/locales");
 const logger   = require("../utils/logger");
 const { isAllowedLogoUpdate } = require("../utils/logoPath");
@@ -394,7 +395,8 @@ router.get("/tasks", requireAuth, crmAuth, async (req, res) => {
         au.display_name  AS act_assigned_to_name,
         a.assigned_to    AS act_assigned_to_id,
         (SELECT COUNT(*) FROM entity_attachments ea
-          WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count
+          WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
+              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id) AS is_softphone_call
       FROM crm_partner_activities a
       JOIN crm_partners p   ON p.id  = a.partner_id
       LEFT JOIN users u     ON u.id  = a.created_by  AND u.tenant_id  = $1
@@ -586,7 +588,8 @@ router.get("/:id", requireAuth, crmAuth, async (req, res) => {
               u.display_name  AS created_by_name,
               au.display_name AS assigned_to_name,
               (SELECT COUNT(*) FROM entity_attachments ea
-                WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count
+                WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
+              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id) AS is_softphone_call
        FROM crm_partner_activities a
        LEFT JOIN users u  ON u.id  = a.created_by  AND u.tenant_id  = $2
        LEFT JOIN users au ON au.id = a.assigned_to AND au.tenant_id = $2
@@ -1001,7 +1004,8 @@ router.get("/:id/activities", requireAuth, crmAuth, async (req, res) => {
     const r = await pool.query(
       `SELECT a.*, u.display_name AS created_by_name, au.display_name AS assigned_to_name,
               (SELECT COUNT(*) FROM entity_attachments ea
-                WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count
+                WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
+              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id) AS is_softphone_call
        FROM crm_partner_activities a
        LEFT JOIN users u  ON u.id  = a.created_by  AND u.tenant_id  = $2
        LEFT JOIN users au ON au.id = a.assigned_to AND au.tenant_id = $2
@@ -1043,6 +1047,14 @@ function computeReminderAt(activity_at, reminder_type, reminder_at_custom) {
 // The same contract as the lead's contacts (crm-leads.js): GET lists them,
 // POST replaces the whole set with { contacts: [...] }. The main contact
 // stays on the partner itself.
+router.get("/:id/call-transcripts", requireAuth, crmAuth, requireFeature("pbx"), async (req, res, next) => {
+  try {
+    const partnerId = await resolveCrmPartnerId(req.params.id, pool, req.tenantId, req.dwhPrefix);
+    if (!partnerId) return res.json([]);
+    res.json(await pbxTranscriptService.listForCompany(req.tenantId, { partnerId }));
+  } catch (err) { next(err); }
+});
+
 router.get("/:id/contacts", requireAuth, crmAuth, async (req, res) => {
   try {
     const partnerId = await resolveCrmPartnerId(req.params.id, pool, req.tenantId, req.dwhPrefix);

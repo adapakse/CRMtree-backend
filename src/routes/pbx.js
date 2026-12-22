@@ -10,20 +10,15 @@
 
 const express       = require('express');
 const axios         = require('axios');
-const { body }      = require('express-validator');
+const { body, param } = require('express-validator');
 const db            = require('../config/database');
 const { requireAuth }              = require('../middleware/auth');
 const { crmAuth, requireFeature }  = require('../middleware/crm-rbac');
 const { validate, injectAuditContext } = require('../middleware/errorHandler');
+const pbxTranscriptService = require('../services/pbxTranscriptService');
 const router  = express.Router();
 
 router.use(requireAuth, crmAuth, requireFeature('pbx'));
-
-// Normalizuje NIP — usuwa prefix kraju (PL, DE…) i znaki niebędące cyframi
-function normalizeNip(raw) {
-  if (!raw) return null;
-  return String(raw).replace(/^[A-Za-z]{2}/, '').replace(/\D/g, '') || null;
-}
 
 const PBX_BASE = 'https://ub24as22.ip-pbx.eu/virtualPBX/api/';
 
@@ -252,44 +247,9 @@ router.get('/phone-lookup', async (req, res) => {
   const { phone } = req.query;
   if (!phone) return res.status(400).json({ error: 'phone is required' });
 
-  const digits = String(phone).replace(/\D/g, '');
-  const last9  = digits.slice(-9);
-  if (last9.length < 7) return res.json({ found: false });
-
-  const suffix = `%${last9}`;
-
   try {
-    const { rows: leads } = await db.query(
-      `SELECT l.id, l.company AS company_name, l.nip
-       FROM crm_leads l
-       WHERE l.tenant_id = $2
-         AND (REGEXP_REPLACE(COALESCE(l.phone, ''), '[^0-9]', '', 'g') LIKE $1
-          OR EXISTS (
-            SELECT 1 FROM crm_lead_contacts c
-            WHERE c.lead_id = l.id
-              AND REGEXP_REPLACE(COALESCE(c.phone, ''), '[^0-9]', '', 'g') LIKE $1
-          ))
-       LIMIT 1`,
-      [suffix, req.tenantId]
-    );
-    if (leads.length) {
-      return res.json({ found: true, type: 'lead', ...leads[0], city: null });
-    }
-
-    const { rows: partners } = await db.query(
-      `SELECT id, company AS company_name, nip
-       FROM crm_partners
-       WHERE tenant_id = $2
-         AND (REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE $1
-          OR REGEXP_REPLACE(COALESCE(billing_phone, ''), '[^0-9]', '', 'g') LIKE $1)
-       LIMIT 1`,
-      [suffix, req.tenantId]
-    );
-    if (partners.length) {
-      return res.json({ found: true, type: 'partner', ...partners[0], city: null });
-    }
-
-    return res.json({ found: false });
+    const company = await pbxTranscriptService.findCompanyByPhone(req.tenantId, phone);
+    res.json(company ? { found: true, ...company, city: null } : { found: false });
   } catch (err) {
     console.error('[PBX phone-lookup] error:', err.message);
     return res.status(500).json({ error: 'phone lookup failed' });
@@ -311,47 +271,30 @@ router.post('/call-log',
     body('ended_at').optional().isISO8601(),
     body('lead_id').optional({ nullable: true }).isInt(),
     body('partner_id').optional({ nullable: true }).isUUID(),
+    body('pbx_call_id').optional({ nullable: true }).isString().isLength({ max: 120 }),
   ],
   validate,
   async (req, res) => {
     try {
-      const {
-        direction, status,
-        caller_number, callee_number,
-        nip, duration_sec,
-        started_at, ended_at,
-        lead_id, partner_id,
-      } = req.body;
-
-      const normalizedNip = normalizeNip(nip);
-
-      await db.query(`
-        INSERT INTO pbx_call_log
-          (tenant_id, direction, status, caller_number, callee_number, nip,
-           duration_sec, started_at, ended_at,
-           user_id, lead_id, partner_id, group_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-      `, [
-        req.tenantId,
-        direction,
-        status,
-        caller_number   || null,
-        callee_number   || null,
-        normalizedNip,
-        duration_sec    ?? 0,
-        started_at      || new Date().toISOString(),
-        ended_at        || null,
-        req.user.id,
-        lead_id         || null,
-        partner_id      || null,
-        req.user.group_id || null,
-      ]);
-
-      res.status(201).json({ ok: true });
+      const saved = await pbxTranscriptService.registerCall({ tenantId: req.tenantId, user: req.user }, req.body);
+      res.status(201).json({ ok: true, ...saved });
     } catch (err) {
       console.error('[PBX call-log] error:', err.message);
       res.status(500).json({ error: 'Błąd zapisu połączenia', detail: err.message });
     }
+  }
+);
+
+router.patch('/call-log/:id/note',
+  [param('id').isInt(), body('note').isString().trim().notEmpty().isLength({ max: 20000 })],
+  validate,
+  async (req, res, next) => {
+    try {
+      const call = await pbxTranscriptService.saveNote(
+        { tenantId: req.tenantId, userId: req.user.id }, parseInt(req.params.id), req.body.note);
+      if (!call) return res.status(404).json({ error: 'Call not found' });
+      res.json({ ok: true });
+    } catch (err) { next(err); }
   }
 );
 

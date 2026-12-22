@@ -20,5 +20,10 @@
     "cancelledComment": "Espera retirada",
     "taskBody": "La espera terminó el {until}. Motivo: {reason}",
     "taskTitle": "Reanudar las actividades de venta — fin de la espera"
+  },
+  "softphone": {
+    "incomingTitle": "Llamada entrante de {number}",
+    "outgoingTitle": "Llamada saliente a {number}",
+    "unknownNumber": "Número desconocido"
   }
 }

@@ -17,6 +17,7 @@ const { startBillingRunJob } = require("./jobs/billing-run");
 const { startCrmRemindersJob } = require("./jobs/crm-reminders");
 const { startDailyDigestJob } = require("./jobs/daily-digest");
 const { startSmsPollerJob } = require("./jobs/sms-poller");
+const { startPbxTranscriptsJob } = require("./jobs/pbx-transcripts");
 const { logEmailMode } = require("./utils/email");
 const { startCrmHoldExpiryJob } = require("./jobs/crm-hold-expiry");
 const { startExchangeRatesSyncJob } = require("./jobs/exchange-rates-sync");
@@ -61,6 +62,7 @@ async function start() {
     startCrmRemindersJob();
     startDailyDigestJob();
     startSmsPollerJob();
+    startPbxTranscriptsJob();
     startCrmHoldExpiryJob();
     startExchangeRatesSyncJob();
     startKsefSyncJob();

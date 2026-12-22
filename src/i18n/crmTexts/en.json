@@ -20,5 +20,10 @@
     "cancelledComment": "Hold removed",
     "taskBody": "The hold ended on {until}. Reason: {reason}",
     "taskTitle": "Resume sales activities — hold ended"
+  },
+  "softphone": {
+    "incomingTitle": "Incoming call from {number}",
+    "outgoingTitle": "Outgoing call to {number}",
+    "unknownNumber": "Unknown number"
   }
 }

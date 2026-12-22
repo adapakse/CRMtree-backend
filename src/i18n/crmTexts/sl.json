@@ -20,5 +20,10 @@
     "cancelledComment": "Zadržanje odstranjeno",
     "taskBody": "Zadržanje se je končalo {until}. Razlog: {reason}",
     "taskTitle": "Nadaljujte prodajne aktivnosti — zadržanje končano"
+  },
+  "softphone": {
+    "incomingTitle": "Dohodni klic od {number}",
+    "outgoingTitle": "Odhodni klic na {number}",
+    "unknownNumber": "Neznana številka"
   }
 }

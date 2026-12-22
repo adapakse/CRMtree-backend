@@ -20,5 +20,10 @@
     "cancelledComment": "Zurückstellung aufgehoben",
     "taskBody": "Die Zurückstellung endete am {until}. Grund: {reason}",
     "taskTitle": "Vertriebsaktivitäten wieder aufnehmen — Zurückstellung beendet"
+  },
+  "softphone": {
+    "incomingTitle": "Eingehender Anruf von {number}",
+    "outgoingTitle": "Ausgehender Anruf an {number}",
+    "unknownNumber": "Unbekannte Nummer"
   }
 }

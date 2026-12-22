@@ -20,5 +20,10 @@
     "cancelledComment": "Așteptare anulată",
     "taskBody": "Așteptarea s-a încheiat pe {until}. Motiv: {reason}",
     "taskTitle": "Reluați activitățile de vânzare — așteptarea s-a încheiat"
+  },
+  "softphone": {
+    "incomingTitle": "Apel primit de la {number}",
+    "outgoingTitle": "Apel efectuat către {number}",
+    "unknownNumber": "Număr necunoscut"
   }
 }

@@ -20,5 +20,10 @@
     "cancelledComment": "Hold zdjęty",
     "taskBody": "Hold zakończył się {until}. Powód: {reason}",
     "taskTitle": "Wznów działania sprzedażowe — koniec Holda"
+  },
+  "softphone": {
+    "incomingTitle": "Połączenie przychodzące od {number}",
+    "outgoingTitle": "Połączenie wychodzące do {number}",
+    "unknownNumber": "Numer nieznany"
   }
 }

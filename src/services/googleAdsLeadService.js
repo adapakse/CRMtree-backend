@@ -367,8 +367,8 @@ async function buildMappedValues(tenantId, mappings, answers) {
 async function insertFollowUpTask(client, { tenantId, leadId, ownerId, title, body, dueAt }) {
   const { rows: [activity] } = await client.query(
     `INSERT INTO crm_lead_activities
-       (tenant_id, lead_id, type, title, body, activity_at, status, priority, assigned_to, reminder_type, reminder_at, is_read)
-     VALUES ($1, $2, 'task', $3, $4, $5, 'new', 'asap', $6, 'at_due', $5, true)
+       (tenant_id, lead_id, type, title, body, activity_at, status, priority, assigned_to, reminder_type, reminder_at, is_read, counts_as_activity)
+     VALUES ($1, $2, 'task', $3, $4, $5, 'new', 'asap', $6, 'at_due', $5, true, false)
      RETURNING id`,
     [tenantId, leadId, title, body, dueAt, ownerId],
   );

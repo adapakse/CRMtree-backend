@@ -153,6 +153,13 @@ async function matchAndRecordMessage(msg, tenantId, userId, emailAddress) {
      RETURNING id`,
     [recordId, msg.threadId, tenantId],
   );
+  // A reply in a known thread adds no entry, so the last-activity trigger does not see it.
+  if (leadId) {
+    await pool.query(
+      "UPDATE crm_leads SET last_activity_at = NOW() WHERE id = $1 AND tenant_id = $2",
+      [leadId, tenantId],
+    );
+  }
   console.log(`[GmailProcessor] UPDATE aktywności wątku: ${updateRes.rowCount} wierszy (recordId=${recordId} tenant=${tenantId})`);
 
   try {

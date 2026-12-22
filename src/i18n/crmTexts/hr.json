@@ -20,5 +20,10 @@
     "cancelledComment": "Čekanje uklonjeno",
     "taskBody": "Čekanje je završilo {until}. Razlog: {reason}",
     "taskTitle": "Nastavite prodajne aktivnosti — čekanje završeno"
+  },
+  "softphone": {
+    "incomingTitle": "Dolazni poziv s broja {number}",
+    "outgoingTitle": "Odlazni poziv na broj {number}",
+    "unknownNumber": "Nepoznat broj"
   }
 }

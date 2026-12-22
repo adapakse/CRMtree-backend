@@ -20,5 +20,10 @@
     "cancelledComment": "Пауза снята",
     "taskBody": "Пауза завершилась {until}. Причина: {reason}",
     "taskTitle": "Возобновите продажи — пауза завершена"
+  },
+  "softphone": {
+    "incomingTitle": "Входящий звонок от {number}",
+    "outgoingTitle": "Исходящий звонок на {number}",
+    "unknownNumber": "Неизвестный номер"
   }
 }

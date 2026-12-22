@@ -574,9 +574,9 @@ async function createFollowUpActivity(tenantId, nip, followUpDate, salespersonId
       await db.query(
         `INSERT INTO crm_lead_activities
            (lead_id, tenant_id, type, title, body, created_by, assigned_to, call_analysis_nip,
-            activity_at, status, priority, reminder_type, reminder_at)
+            activity_at, status, priority, reminder_type, reminder_at, counts_as_activity)
          VALUES ($1, $2, 'task', $3, $4, $5::uuid, $5::uuid, $6,
-                 $7::timestamptz, 'new', 'medium', $8, $9::timestamptz)`,
+                 $7::timestamptz, 'new', 'medium', $8, $9::timestamptz, false)`,
         [leadRows[0].id, tenantId, title, body, salespersonId ?? null, digits, activityAt, reminderType, reminderAt]
       );
       logger.info('[CallAnalysis] Follow-up task created on lead', { tenantId, nip: digits, followUpDate, reminderType, leadId: leadRows[0].id });
@@ -608,6 +608,52 @@ async function callAiForNotes(tenantId, notesText) {
 }
 
 // ── Analiza pojedynczego NIP ───────────────────────────────────────
+
+/** Adds one call's text to the company's record, queued for analysis. Returns whether the record existed. */
+async function addCallNote(tenantId, { nip, companyName, city, note, callDate, userId, salespersonId, salespersonName }) {
+  const { rows: groupRows } = await db.query(
+    `SELECT group_id FROM user_group_roles
+      WHERE user_id = $1 AND access_level = 'full'
+      ORDER BY group_id LIMIT 1`,
+    [userId]
+  );
+  const { rows: existingRows } = await db.query(
+    'SELECT 1 FROM call_analysis_companies WHERE tenant_id = $1 AND nip = $2', [tenantId, nip]
+  );
+  const callDay  = callDate ? String(callDate).slice(0, 10) : null;
+  const noteText = (callDate ? `[CALL_DATE:${String(callDate).slice(0, 16)}]\n` : '') + String(note).trim();
+
+  await db.query(`
+    INSERT INTO call_analysis_companies
+      (tenant_id, nip, company_name, city, calls_count, notes_text, group_id, imported_by,
+       salesperson, salesperson_id, salesperson_name,
+       first_call_date, last_call_date, last_call_end_date, analysis_status)
+    VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9::uuid, $10, $11::date, $11::date, $11::date, 'pending')
+    ON CONFLICT (tenant_id, nip) DO UPDATE SET
+      company_name       = COALESCE(call_analysis_companies.company_name, EXCLUDED.company_name),
+      city               = COALESCE(call_analysis_companies.city, EXCLUDED.city),
+      salesperson        = COALESCE(EXCLUDED.salesperson, call_analysis_companies.salesperson),
+      salesperson_id     = COALESCE(EXCLUDED.salesperson_id, call_analysis_companies.salesperson_id),
+      salesperson_name   = COALESCE(EXCLUDED.salesperson_name, call_analysis_companies.salesperson_name),
+      calls_count        = call_analysis_companies.calls_count + 1,
+      last_call_date     = GREATEST(call_analysis_companies.last_call_date, EXCLUDED.last_call_date),
+      last_call_end_date = GREATEST(call_analysis_companies.last_call_end_date, EXCLUDED.last_call_end_date),
+      first_call_date    = CASE
+        WHEN call_analysis_companies.first_call_date IS NULL THEN EXCLUDED.first_call_date
+        ELSE LEAST(call_analysis_companies.first_call_date, EXCLUDED.first_call_date) END,
+      notes_text         = CASE
+        WHEN call_analysis_companies.notes_text IS NULL THEN EXCLUDED.notes_text
+        WHEN EXCLUDED.notes_text IS NULL   THEN call_analysis_companies.notes_text
+        ELSE call_analysis_companies.notes_text || E'\\n\\n---\\n\\n' || EXCLUDED.notes_text END,
+      analysis_status    = CASE
+        WHEN call_analysis_companies.analysis_status IN ('hold', 'archived')
+          THEN call_analysis_companies.analysis_status
+        ELSE 'pending' END,
+      updated_at         = NOW()
+  `, [tenantId, nip, companyName || null, city || null, noteText, groupRows[0]?.group_id || null, userId,
+      salespersonName || null, salespersonId || null, salespersonName || null, callDay]);
+  return existingRows.length > 0;
+}
 
 async function analyzeOne(tenantId, nip) {
   try {
@@ -805,4 +851,4 @@ function isBatchRunning() {
 
 function getSystemPrompt() { return SYSTEM_PROMPT; }
 
-module.exports = { runBatch, runBatchForNips, getBatchProgress, isBatchRunning, analyzeOne, getSystemPrompt, computeFollowUpDate, computeFollowUpReminder, parseIsoFollowUpDate };
+module.exports = { runBatch, runBatchForNips, getBatchProgress, isBatchRunning, analyzeOne, addCallNote, getSystemPrompt, computeFollowUpDate, computeFollowUpReminder, parseIsoFollowUpDate };
