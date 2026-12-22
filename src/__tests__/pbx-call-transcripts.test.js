@@ -11,6 +11,7 @@ const db      = require('../config/database');
 const { signAccessToken } = require('../middleware/auth');
 const callAnalysisService = require('../services/callAnalysisService');
 const service = require('../services/pbxTranscriptService');
+const { copyLeadActivitiesToPartner } = require('../services/entityAttachmentService');
 
 const DOMAIN = 'pbx-transcripts-test.crmtree.local';
 const PHONE  = '+48 501 234 567';
@@ -56,6 +57,10 @@ const logCall = (overrides = {}, user = rep) => request(app).post('/api/pbx/call
   started_at: new Date().toISOString(), pbx_call_id: 'pbx-1', ...overrides,
 });
 const readCall = async id => (await db.query('SELECT * FROM pbx_call_log WHERE id = $1', [id])).rows[0];
+const passNoteWait = async () => {
+  await db.query(`UPDATE pbx_call_log SET transcript_next_try_at = now() WHERE tenant_id = $1 AND transcript_status <> 'pending'`, [tenantId]);
+  await service.processDueAnalyses();
+};
 const runQueue = async () => {
   await db.query(`UPDATE pbx_call_log SET transcript_next_try_at = now() WHERE tenant_id = $1 AND transcript_status = 'pending'`, [tenantId]);
   await service.processDueTranscripts();
@@ -109,6 +114,15 @@ test('an answered call is matched by number, added to the lead and queued', asyn
   expect(lead.body.last_activity_at).not.toBeNull();
 });
 
+test('a repeated save of the same call returns the first one', async () => {
+  const started_at = new Date().toISOString();
+  const first  = await logCall({ started_at });
+  const second = await logCall({ started_at });
+  expect(second.body).toEqual(first.body);
+  const { rows } = await db.query('SELECT id FROM crm_lead_activities WHERE lead_id = $1', [leadId]);
+  expect(rows).toHaveLength(1);
+});
+
 test('missed and very short calls are not queued', async () => {
   expect((await logCall({ status: 'not_answered', duration_sec: 0 })).body).toMatchObject({ activity_id: null, transcript_status: 'none' });
   expect((await logCall({ duration_sec: 3 })).body.transcript_status).toBe('too_short');
@@ -118,7 +132,10 @@ test('the job stores a ready transcript and sends it to the analysis once', asyn
   const { body: { id } } = await logCall();
   axios.get.mockResolvedValue({ data: DONE });
   await runQueue();
-  await runQueue();
+  await service.processDueAnalyses();
+  expect(analyzeOne).not.toHaveBeenCalled(); // still waiting for a note
+  await passNoteWait();
+  await passNoteWait();
 
   const call = await readCall(id);
   expect(call.transcript_status).toBe('ready');
@@ -141,6 +158,53 @@ test('an unfinished transcript is retried and given up after the time limit', as
   await runQueue();
   expect(await readCall(id)).toMatchObject({ transcript_status: 'unavailable', transcript_error: 'timeout' });
   expect(analyzeOne).not.toHaveBeenCalled();
+});
+
+test('a transcript that became ready during downtime is still fetched', async () => {
+  const { body: { id } } = await logCall();
+  await db.query(`UPDATE pbx_call_log SET created_at = now() - interval '4 hours' WHERE id = $1`, [id]);
+  axios.get.mockResolvedValue({ data: DONE });
+  await runQueue();
+  expect((await readCall(id)).transcript_status).toBe('ready');
+  expect(analyzeOne).toHaveBeenCalledTimes(1);
+});
+
+test('a failed hand-over to the analysis is repeated', async () => {
+  const { body: { id } } = await logCall();
+  axios.get.mockResolvedValue({ data: DONE });
+  await runQueue();
+  const addCallNote = jest.spyOn(callAnalysisService, 'addCallNote').mockRejectedValueOnce(new Error('db down'));
+  await passNoteWait();
+  expect((await readCall(id)).analysis_sent_at).toBeNull();
+  await passNoteWait();
+  expect((await readCall(id)).analysis_sent_at).not.toBeNull();
+  addCallNote.mockRestore();
+});
+
+test('a lookup skips calls already assigned and asks only for the time of this call', async () => {
+  const first = await logCall({ pbx_call_id: '77' });
+  const { body: { id } } = await logCall({ pbx_call_id: null });
+  await db.query(`UPDATE pbx_call_log SET transcript_status = 'ready' WHERE id = $1`, [first.body.id]);
+  axios.get.mockImplementation(async url => url.endsWith('/transcription')
+    ? { data: DONE }
+    : { data: [{ id: 77, called_number: '501234567', started_at: new Date().toISOString() }] });
+  await runQueue();
+  const call = await readCall(id);
+  expect(call).toMatchObject({ transcript_status: 'pending', transcript_error: 'call_not_found' });
+  const { params } = axios.get.mock.calls[0][1];
+  expect(params.started_from).toBe((await readCall(first.body.id)).created_at.toISOString());
+  expect(params.started_to).toBe(call.created_at.toISOString());
+});
+
+test('after the conversion the partner has the calls and gets the new ones', async () => {
+  const { body: { id } } = await logCall();
+  await db.query('UPDATE crm_partners SET lead_id = $1 WHERE id = $2', [leadId, partnerId]);
+  await db.query('UPDATE crm_leads SET converted_at = now() WHERE id = $1', [leadId]);
+  await copyLeadActivitiesToPartner({ tenantId, leadId, partnerId });
+  expect(await readCall(id)).toMatchObject({ lead_id: leadId, partner_id: partnerId, partner_activity_id: expect.any(Number) });
+  expect((await logCall()).body).toMatchObject({ lead_id: null, partner_id: partnerId });
+  const { body } = await request(app).get(`/api/crm/partners/${partnerId}/call-transcripts`).set(auth(rep));
+  expect(body).toHaveLength(2);
 });
 
 test('without a call ID the call is looked up in the exchange history', async () => {

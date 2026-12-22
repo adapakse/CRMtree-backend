@@ -177,12 +177,19 @@ async function copyLeadActivitiesToPartner({ tenantId, leadId, partnerId }) {
            created_by, created_at, updated_at, meeting_location, gmail_thread_id, gmail_message_id,
            status, close_comment, assigned_to, is_read, email_provider, priority
         FROM source RETURNING id
+      ), calls AS (
+        UPDATE pbx_call_log c SET partner_activity_id = source.new_id
+        FROM source JOIN copied ON copied.id = source.new_id
+        WHERE c.lead_activity_id = source.id AND c.tenant_id = $3
       )
       UPDATE entity_attachments a SET lead_activity_id = NULL, partner_activity_id = source.new_id
       FROM source JOIN copied ON copied.id = source.new_id
       WHERE a.lead_activity_id = source.id AND a.tenant_id = $3`, [partnerId, leadId, tenantId]);
     await client.query(`UPDATE entity_attachments SET lead_id = NULL, partner_id = $1
       WHERE lead_id = $2 AND tenant_id = $3`, [partnerId, leadId, tenantId]);
+    // The lead keeps its calls too, so the transcripts stay on both cards.
+    await client.query('UPDATE pbx_call_log SET partner_id = $1 WHERE lead_id = $2 AND tenant_id = $3',
+      [partnerId, leadId, tenantId]);
   });
 }
 

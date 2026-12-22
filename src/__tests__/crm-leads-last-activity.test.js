@@ -60,6 +60,18 @@ test('keeps the newest date and ignores campaigns and automatic entries', async 
   ]);
 });
 
+test('deleting the newest activity moves the date back', async () => {
+  const leadId = await createLead('Deleted note', '2026-11-01');
+  const readDate = async () => (await db.query('SELECT last_activity_at FROM crm_leads WHERE id = $1', [leadId])).rows[0].last_activity_at;
+  await addActivity(leadId, 'note', '2026-11-02T10:00:00Z');
+  await addActivity(leadId, 'note', '2026-11-03T10:00:00Z');
+  await db.query(`DELETE FROM crm_lead_activities WHERE lead_id = $1 AND created_at = '2026-11-03T10:00:00Z'`, [leadId]);
+  expect(await readDate()).toEqual(new Date('2026-11-02T10:00:00Z'));
+  await db.query('DELETE FROM crm_lead_activities WHERE lead_id = $1', [leadId]);
+  expect(await readDate()).toBeNull();
+  await db.query('DELETE FROM crm_leads WHERE id = $1', [leadId]);
+});
+
 test('filters by no activity and by a date range including its last day', async () => {
   expect(await listCompanies({ no_activity: 'true' })).toEqual(['Automatic only', 'Untouched']);
   expect(await listCompanies({ last_activity_from: '2026-12-10', last_activity_to: '2026-12-10' })).toEqual(['Called']);

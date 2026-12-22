@@ -19,13 +19,14 @@ paths:
 - W `transcript_text` klient to zawsze `[Klient]`, a handlowiec bez nazwy `[Handlowiec]` — frontend
   tłumaczy te znaczniki, więc nie zmieniaj ich i nie tłumacz w backendzie.
 - Gotowa transkrypcja (i notatka handlowca) idzie raz do analizatora rozmów, gdy NIP ma 10 cyfr
-  (`analysis_sent_at`). To płatne wywołanie AI na każdą taką rozmowę.
+  (`analysis_sent_at`). Analiza czeka na notatkę do 10 minut od końca rozmowy; późniejsza notatka
+  do niej nie trafia, bo druga analiza kosztuje i dubluje zadanie follow-up. To płatne wywołanie AI na każdą taką rozmowę.
 - Karty leada i partnera oznaczają te aktywności `is_softphone_call`; frontend pokazuje je tylko
   w zakładce „Transkrypcje rozmów”.
 
 ## Data ostatniej aktywności leada (`crm_leads.last_activity_at`)
 
-- Ustawia ją trigger przy dodaniu aktywności (migracja 0361). Nie liczą się `marketing_email` ani
+- Ustawia ją trigger przy dodaniu aktywności, a cofa przy usunięciu (migracje 0361 i 0363). Nie liczą się `marketing_email` ani
   wpisy z `counts_as_activity = false`.
 - Zadanie, które system dodaje sam (koniec Holda, follow-up z analizy rozmów, Google Ads), zapisuj
   z `counts_as_activity = false`.

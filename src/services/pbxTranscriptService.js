@@ -23,6 +23,8 @@ const MIN_DURATION_SEC = 5;
 const MAX_WAIT_BASE_MS = 15 * 60_000;
 const MAX_WAIT_CAP_MS  = 3 * 60 * 60_000;
 const BATCH_SIZE       = 5;
+// The salesperson gets this long to add a note, so that it is analysed together with the transcript.
+const NOTE_WAIT_MS     = 10 * 60_000;
 const MAX_LISTED_CALLS = 200;
 
 // Speaker labels inside transcript_text. The client label is a marker the web
@@ -92,6 +94,11 @@ function assembleTranscript(data, agentName) {
     .join('\n');
 }
 
+/** "YYYY-MM-DD HH:MM" — the analysis counts "tomorrow" from the salesperson's day, not from UTC. */
+function formatWarsawDateTime(date) {
+  return new Date(date).toLocaleString('sv-SE', { timeZone: 'Europe/Warsaw' }).slice(0, 16);
+}
+
 // ── ip-pbx.eu ─────────────────────────────────────────────────────
 
 function pbxHeaders(pat) {
@@ -105,17 +112,19 @@ async function getUserPat(userId) {
 
 /**
  * Finds the call in the exchange history by number and time; the exchange keeps
- * incoming and outgoing calls in two separate lists.
+ * incoming and outgoing calls in two separate lists. `notBefore` and `notAfter`
+ * keep out the neighbouring calls with the same number (a quick redial), and
+ * `usedIds` the ones already assigned to another call.
  */
-async function findCall(pat, { number, startedAt, direction }) {
+async function findCall(pat, { number, startedAt, direction, notBefore, notAfter, usedIds }) {
   const digits = lastNineDigits(number);
   const startedAtMs = new Date(startedAt).getTime();
   if (!digits || isNaN(startedAtMs)) return null;
 
   const path = direction === 'outbound' ? 'outbound-calls' : 'calls';
   const timeWindow = {
-    started_from: new Date(startedAtMs - 5 * 60_000).toISOString(),
-    started_to:   new Date(startedAtMs + 4 * 60 * 60_000).toISOString(),
+    started_from: new Date(Math.max(startedAtMs - 5 * 60_000, notBefore ? new Date(notBefore).getTime() : 0)).toISOString(),
+    started_to:   new Date(notAfter).toISOString(),
     limit: 50,
   };
   const listCalls = async (params) => {
@@ -134,7 +143,9 @@ async function findCall(pat, { number, startedAt, direction }) {
   }
 
   const distance = c => Math.abs(new Date(c.started_at) - startedAtMs);
-  const closest = calls.sort((a, b) => distance(a) - distance(b))[0];
+  const closest = calls
+    .filter(c => !usedIds.includes(String(c.id)))
+    .sort((a, b) => distance(a) - distance(b))[0];
   if (closest?.id == null) return null;
   return { id: String(closest.id), isRecorded: closest.recording_enabled !== false };
 }
@@ -158,24 +169,45 @@ async function fetchTranscription(pat, callId, direction) {
 
 // ── CRM side ──────────────────────────────────────────────────────
 
-/** Lead first, then partner, by the last nine digits of the number — within one tenant. */
+/** Calls of the same person around this one, so that a lookup cannot take a transcript of another call. */
+async function getNeighbouringCalls(call) {
+  const { rows: [neighbours] } = await db.query(
+    `SELECT MAX(created_at) FILTER (WHERE created_at < $3) AS previous_call_at,
+            COALESCE(array_agg(pbx_call_id) FILTER (WHERE pbx_call_id IS NOT NULL), '{}') AS used_ids
+       FROM pbx_call_log
+      WHERE user_id = $1 AND id <> $2
+        AND created_at BETWEEN $3::timestamptz - interval '1 day' AND $3::timestamptz + interval '1 day'`,
+    [call.user_id, call.id, call.created_at]
+  );
+  return neighbours;
+}
+
+/**
+ * Lead first, then partner, by the last nine digits of the number — within one
+ * tenant. A converted lead is only history, so its partner is returned instead.
+ */
 async function findCompanyByPhone(tenantId, phone) {
   const digits = lastNineDigits(phone);
   if (digits.length < 7) return null;
   const suffix = `%${digits}`;
 
   const { rows: leads } = await db.query(
-    `SELECT l.id, l.company AS company_name, l.nip
+    `SELECT l.id, l.company AS company_name, l.nip,
+            (SELECT p.id FROM crm_partners p WHERE p.lead_id = l.id AND p.tenant_id = l.tenant_id LIMIT 1) AS converted_partner_id
        FROM crm_leads l
       WHERE l.tenant_id = $2
         AND (REGEXP_REPLACE(COALESCE(l.phone, ''), '[^0-9]', '', 'g') LIKE $1
          OR EXISTS (SELECT 1 FROM crm_lead_contacts c
                      WHERE c.lead_id = l.id
                        AND REGEXP_REPLACE(COALESCE(c.phone, ''), '[^0-9]', '', 'g') LIKE $1))
+      ORDER BY l.converted_at IS NOT NULL, l.id DESC
       LIMIT 1`,
     [suffix, tenantId]
   );
-  if (leads.length) return { type: 'lead', ...leads[0] };
+  if (leads.length) {
+    const { converted_partner_id: convertedPartnerId, ...lead } = leads[0];
+    return convertedPartnerId ? { ...lead, type: 'partner', id: convertedPartnerId } : { type: 'lead', ...lead };
+  }
 
   const { rows: partners } = await db.query(
     `SELECT id, company AS company_name, nip
@@ -233,8 +265,25 @@ async function createCallActivity(call) {
   return activity.id;
 }
 
+/** The browser repeats the request when the answer got lost — the call must not be saved (and analysed) twice. */
+async function findSavedCall(userId, { direction, caller_number, callee_number, started_at }) {
+  if (!started_at) return null;
+  const { rows } = await db.query(
+    `SELECT id, lead_id, partner_id, COALESCE(lead_activity_id, partner_activity_id) AS activity_id, transcript_status
+       FROM pbx_call_log
+      WHERE user_id = $1 AND started_at = $2 AND direction = $3
+        AND caller_number IS NOT DISTINCT FROM $4 AND callee_number IS NOT DISTINCT FROM $5
+      LIMIT 1`,
+    [userId, started_at, direction, caller_number || null, callee_number || null]
+  );
+  return rows[0] || null;
+}
+
 async function registerCall({ tenantId, user }, payload) {
   const { direction, status, caller_number, callee_number, duration_sec, started_at, ended_at, pbx_call_id } = payload;
+  const alreadySaved = await findSavedCall(user.id, payload);
+  if (alreadySaved) return alreadySaved;
+
   const company   = await resolveCompany(tenantId, payload);
   const leadId    = company?.type === 'lead'    ? company.id : null;
   const partnerId = company?.type === 'partner' ? company.id : null;
@@ -294,13 +343,17 @@ async function sendToAnalysis(callLogId) {
       nip: call.nip,
       companyName: context?.company_name || null,
       note: [call.note, call.transcript_text].filter(Boolean).join('\n\n'),
-      callDate: new Date(call.started_at).toISOString().slice(0, 16).replace('T', ' '),
+      callDate: formatWarsawDateTime(call.started_at),
       userId: call.user_id,
       salespersonId: call.user_id,
       salespersonName: context?.display_name || null,
     });
   } catch (err) {
-    await db.query('UPDATE pbx_call_log SET analysis_sent_at = NULL WHERE id = $1', [call.id]);
+    // Back to processDueAnalyses().
+    await db.query(
+      `UPDATE pbx_call_log SET analysis_sent_at = NULL, transcript_next_try_at = now() + interval '10 minutes' WHERE id = $1`,
+      [call.id]
+    );
     logger.warn('[PBX] Call not sent to the analysis', { callLogId: call.id, error: err.message });
     return;
   }
@@ -311,17 +364,44 @@ async function sendToAnalysis(callLogId) {
 
 // ── Transcript queue ──────────────────────────────────────────────
 
-async function finishTranscript(call, status, { text = null, error = null } = {}) {
-  await db.query(
+async function finishTranscript(call, status, { text = null, error = null, pbxCallId = null } = {}) {
+  const { rows: [saved] } = await db.query(
     `UPDATE pbx_call_log
-        SET transcript_status = $2, transcript_text = $3, transcript_error = $4, transcript_next_try_at = NULL
-      WHERE id = $1`,
-    [call.id, status, text, error]
+        SET transcript_status = $2, transcript_text = $3, transcript_error = $4,
+            pbx_call_id = COALESCE($5, pbx_call_id),
+            transcript_next_try_at = created_at + ($6::int * interval '1 millisecond')
+      WHERE id = $1
+      RETURNING note, created_at`,
+    [call.id, status, text, error, pbxCallId, NOTE_WAIT_MS]
   );
-  await sendToAnalysis(call.id);
+  if (saved.note || Date.now() - new Date(saved.created_at).getTime() >= NOTE_WAIT_MS) await sendToAnalysis(call.id);
 }
 
-async function retryLater(call, ageMs, error) {
+/** Finished calls that still wait for the analysis: no note came in time, or sending failed. */
+async function processDueAnalyses() {
+  const { rows: calls } = await db.query(
+    `UPDATE pbx_call_log c
+        SET transcript_next_try_at = now() + interval '5 minutes'
+       FROM (SELECT id FROM pbx_call_log
+              WHERE transcript_status <> 'pending' AND analysis_sent_at IS NULL
+                AND transcript_next_try_at <= now() AND created_at > now() - interval '1 day'
+                AND length(nip) = 10 AND (transcript_text IS NOT NULL OR note IS NOT NULL)
+              ORDER BY transcript_next_try_at
+              LIMIT $1
+              FOR UPDATE SKIP LOCKED) due
+      WHERE c.id = due.id
+      RETURNING c.id`,
+    [BATCH_SIZE]
+  );
+  for (const call of calls) await sendToAnalysis(call.id);
+}
+
+async function retryLater(call, error) {
+  // created_at is the server's clock at the end of the call, independent of the browser's.
+  const ageMs = Date.now() - new Date(call.created_at).getTime();
+  if (ageMs > maxWaitMs(call.duration_sec)) {
+    return finishTranscript(call, 'unavailable', { error: error || call.transcript_error || TRANSCRIPT_ERRORS.TIMEOUT });
+  }
   await db.query(
     `UPDATE pbx_call_log
         SET transcript_next_try_at = now() + ($2::int * interval '1 millisecond'), transcript_error = $3
@@ -331,11 +411,6 @@ async function retryLater(call, ageMs, error) {
 }
 
 async function processCall(call) {
-  // created_at is the server's clock at the end of the call, independent of the browser's.
-  const ageMs = Date.now() - new Date(call.created_at).getTime();
-  if (ageMs > maxWaitMs(call.duration_sec)) {
-    return finishTranscript(call, 'unavailable', { error: call.transcript_error || TRANSCRIPT_ERRORS.TIMEOUT });
-  }
   const pat = await getUserPat(call.user_id);
   if (!pat) return finishTranscript(call, 'unavailable', { error: TRANSCRIPT_ERRORS.NO_TOKEN });
 
@@ -345,8 +420,10 @@ async function processCall(call) {
   let error = null;
   if (!call.pbx_call_id || call.transcript_attempts % 3 === 0) {
     try {
+      const neighbours = await getNeighbouringCalls(call);
       const found = await findCall(pat, {
         number: clientNumber(call), startedAt: call.started_at, direction: call.direction,
+        notBefore: neighbours.previous_call_at, notAfter: call.created_at, usedIds: neighbours.used_ids,
       });
       if (found && !found.isRecorded) {
         return finishTranscript(call, 'unavailable', { error: TRANSCRIPT_ERRORS.NOT_RECORDED });
@@ -357,7 +434,7 @@ async function processCall(call) {
       logger.warn('[PBX transcript] Call lookup failed', { callLogId: call.id, error: err.message });
     }
   }
-  if (!callIds.length) return retryLater(call, ageMs, error || TRANSCRIPT_ERRORS.NOT_FOUND);
+  if (!callIds.length) return retryLater(call, error || TRANSCRIPT_ERRORS.NOT_FOUND);
 
   for (const callId of callIds) {
     let data;
@@ -372,10 +449,10 @@ async function processCall(call) {
 
     const text = assembleTranscript(data, call.user_name);
     return text
-      ? finishTranscript(call, 'ready', { text })
+      ? finishTranscript(call, 'ready', { text, pbxCallId: callId })
       : finishTranscript(call, 'unavailable', { error: TRANSCRIPT_ERRORS.EMPTY });
   }
-  return retryLater(call, ageMs, error);
+  return retryLater(call, error);
 }
 
 /**
@@ -445,6 +522,6 @@ async function listForCompany(tenantId, { leadId = null, partnerId = null }) {
 }
 
 module.exports = {
-  registerCall, processDueTranscripts, saveNote, listForCompany, findCompanyByPhone, normalizeNip,
+  registerCall, processDueTranscripts, processDueAnalyses, saveNote, listForCompany, findCompanyByPhone, normalizeNip,
   assembleTranscript, initialTranscriptStatus, isTranscriptDone, maxWaitMs,
 };
