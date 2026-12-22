@@ -23,6 +23,7 @@
   },
   "softphone": {
     "incomingTitle": "Dohodni klic od {number}",
+    "missedTitle": "Zgrešen klic od {number}",
     "outgoingTitle": "Odhodni klic na {number}",
     "unknownNumber": "Neznana številka"
   }

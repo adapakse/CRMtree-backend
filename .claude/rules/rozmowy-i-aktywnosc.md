@@ -12,6 +12,9 @@ paths:
 - `POST /api/pbx/call-log` zapisuje rozmowę, przypisuje ją do leada lub partnera (z przeglądarki albo
   po ostatnich 9 cyfrach numeru, zawsze w obrębie tenanta) i dodaje zamkniętą aktywność `call`.
   Tytuł aktywności jest w języku tenanta (`crmTexts.softphone`).
+- Nieodebrane przychodzące to otwarta notatka „do oddzwonienia” (`counts_as_activity = false`), jedna na
+  połączenie, choć zgłasza je przeglądarka każdej osoby, u której dzwoniło. Gdy ktoś inny odebrał, notatka znika przy
+  zapisie jego rozmowy, chyba że ktoś ją już zmienił lub zamknął.
 - Transkrypcję pobiera job `pbx-transcripts` co 15 s, tokenem PAT osoby, która dzwoniła. Kolejka to
   wiersze `pbx_call_log` ze statusem `pending`; `SKIP LOCKED` i 5-minutowa dzierżawa chronią przed
   podwójnym pobraniem przy kilku replikach. Limit czekania: 15 min + 6 × długość rozmowy, maks. 3 h.
@@ -22,7 +25,7 @@ paths:
   (`analysis_sent_at`). Analiza czeka na notatkę do 10 minut od końca rozmowy; późniejsza notatka
   dopisuje się do tej samej rozmowy i uruchamia analizę drugi raz (tak jak w WorkTrips.doc);
   otwarte zadanie follow-up z pierwszej analizy zmienia wtedy termin, drugie nie powstaje. To płatne wywołanie AI na każdą taką rozmowę.
-- Karty leada i partnera oznaczają te aktywności `is_softphone_call`; frontend pokazuje je tylko
+- Karty leada i partnera oznaczają odebrane rozmowy `is_softphone_call`; frontend pokazuje je tylko
   w zakładce „Transkrypcje rozmów”.
 
 ## Data ostatniej aktywności leada (`crm_leads.last_activity_at`)

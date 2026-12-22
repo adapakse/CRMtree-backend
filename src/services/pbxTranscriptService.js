@@ -236,33 +236,86 @@ async function resolveCompany(tenantId, payload) {
   return findCompanyByPhone(tenantId, clientNumber(payload));
 }
 
-/** Closed "call" entry on the lead/partner, titled in the tenant's language like other shared entries. */
-async function createCallActivity(call) {
+/**
+ * Entry on the lead/partner, titled in the tenant's language like other shared
+ * entries: a closed "call", or an open note to call back after a missed one,
+ * which does not move the date of the last activity.
+ */
+async function createCallActivity(call, client = db) {
   const isLead = !!call.lead_id;
+  const isMissed = call.status === 'missed';
   const { rows: [tenant] } = await db.query('SELECT default_locale FROM tenants WHERE id = $1', [call.tenant_id]);
   const locale = tenant?.default_locale;
+  const titleKey = isMissed ? 'missedTitle' : call.direction === 'inbound' ? 'incomingTitle' : 'outgoingTitle';
   const title = translate(
     locale,
-    call.direction === 'inbound' ? 'crmTexts.softphone.incomingTitle' : 'crmTexts.softphone.outgoingTitle',
+    `crmTexts.softphone.${titleKey}`,
     { number: clientNumber(call) || translate(locale, 'crmTexts.softphone.unknownNumber') },
   );
   const durationMin = call.duration_sec > 0 ? Math.max(1, Math.round(call.duration_sec / 60)) : null;
 
-  const { rows: [activity] } = await db.query(
+  const { rows: [activity] } = await client.query(
     `INSERT INTO ${isLead ? 'crm_lead_activities' : 'crm_partner_activities'}
-       (${isLead ? 'lead_id' : 'partner_id'}, tenant_id, type, status, title, activity_at, duration_min, assigned_to, created_by)
-     VALUES ($1, $2, 'call', 'closed', $3, $4, $5, $6, $6)
+       (${isLead ? 'lead_id' : 'partner_id'}, tenant_id, type, status, title, activity_at, duration_min, assigned_to, created_by
+        ${isLead ? ', counts_as_activity' : ''})
+     VALUES ($1, $2, $7, $8, $3, $4, $5, $6, $6 ${isLead ? `, ${!isMissed}` : ''})
      RETURNING id`,
-    [call.lead_id || call.partner_id, call.tenant_id, title, call.started_at, durationMin, call.user_id]
+    [
+      call.lead_id || call.partner_id, call.tenant_id, title, call.started_at, durationMin, call.user_id,
+      isMissed ? 'note' : 'call', isMissed ? 'new' : 'closed',
+    ]
   );
-  await db.query(
+  await client.query(
     `UPDATE pbx_call_log SET ${isLead ? 'lead_activity_id' : 'partner_activity_id'} = $2 WHERE id = $1`,
     [call.id, activity.id]
   );
   if (isLead) {
-    await db.query('UPDATE crm_leads SET updated_at = now() WHERE id = $1 AND tenant_id = $2', [call.lead_id, call.tenant_id]);
+    await client.query('UPDATE crm_leads SET updated_at = now() WHERE id = $1 AND tenant_id = $2', [call.lead_id, call.tenant_id]);
   }
   return activity.id;
+}
+
+/**
+ * The exchange rings several people at once and every browser that did not
+ * answer reports the call as missed — one note is enough. The same call is
+ * recognised by its ID, or by the number within 90 s when an ID is missing. The
+ * lock makes simultaneous reports wait for each other.
+ */
+async function createMissedCallNote(call) {
+  const digits = lastNineDigits(call.caller_number);
+  return db.transaction(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`missed-call:${call.tenant_id}:${digits}`]);
+    const { rows } = await client.query(
+      `SELECT 1 FROM pbx_call_log
+        WHERE tenant_id = $1 AND id <> $2 AND status = 'missed' AND direction = 'inbound'
+          AND (lead_activity_id IS NOT NULL OR partner_activity_id IS NOT NULL)
+          AND CASE WHEN pbx_call_id IS NOT NULL AND $3::varchar IS NOT NULL THEN pbx_call_id = $3
+                   ELSE RIGHT(REGEXP_REPLACE(caller_number, '[^0-9]', '', 'g'), 9) = $4
+                    AND created_at > now() - interval '90 seconds' END
+        LIMIT 1`,
+      [call.tenant_id, call.id, call.pbx_call_id, digits]
+    );
+    return rows.length ? null : createCallActivity(call, client);
+  });
+}
+
+/**
+ * Somebody answered the call, so the notes left by the others who heard it ring
+ * go away, unless someone already worked on them. An answered call is saved when
+ * it ends, so it was picked up its duration ago.
+ */
+async function removeMissedNotesOfAnsweredCall(call) {
+  for (const [table, column] of [['crm_lead_activities', 'lead_activity_id'], ['crm_partner_activities', 'partner_activity_id']]) {
+    await db.query(
+      `DELETE FROM ${table} a USING pbx_call_log c
+        WHERE a.id = c.${column} AND a.tenant_id = $1 AND a.type = 'note' AND a.status = 'new' AND a.body IS NULL
+          AND c.tenant_id = $1 AND c.status = 'missed' AND c.direction = 'inbound' AND c.user_id <> $2
+          AND RIGHT(REGEXP_REPLACE(c.caller_number, '[^0-9]', '', 'g'), 9) = $3
+          AND c.created_at BETWEEN now() - ($4::int * interval '1 second') - interval '45 seconds'
+                               AND now() - ($4::int * interval '1 second') + interval '45 seconds'`,
+      [call.tenant_id, call.user_id, lastNineDigits(call.caller_number), call.duration_sec]
+    );
+  }
 }
 
 /** The browser repeats the request when the answer got lost — the call must not be saved (and analysed) twice. */
@@ -307,9 +360,14 @@ async function registerCall({ tenantId, user }, payload) {
   );
 
   let activityId = null;
-  if (company && status === 'answered') {
+  if (company) {
     try {
-      activityId = await createCallActivity(call);
+      if (status === 'answered') {
+        activityId = await createCallActivity(call);
+        if (direction === 'inbound') await removeMissedNotesOfAnsweredCall(call);
+      } else if (status === 'missed' && direction === 'inbound') {
+        activityId = await createMissedCallNote(call);
+      }
     } catch (err) {
       // The call itself is already saved; a missing timeline entry must not fail the request.
       logger.warn('[PBX] Call activity not created', { callLogId: call.id, error: err.message });

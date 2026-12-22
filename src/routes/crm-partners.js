@@ -396,7 +396,7 @@ router.get("/tasks", requireAuth, crmAuth, async (req, res) => {
         a.assigned_to    AS act_assigned_to_id,
         (SELECT COUNT(*) FROM entity_attachments ea
           WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
-              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id) AS is_softphone_call
+              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id AND pc.status = 'answered') AS is_softphone_call
       FROM crm_partner_activities a
       JOIN crm_partners p   ON p.id  = a.partner_id
       LEFT JOIN users u     ON u.id  = a.created_by  AND u.tenant_id  = $1
@@ -589,7 +589,7 @@ router.get("/:id", requireAuth, crmAuth, async (req, res) => {
               au.display_name AS assigned_to_name,
               (SELECT COUNT(*) FROM entity_attachments ea
                 WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
-              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id) AS is_softphone_call
+              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id AND pc.status = 'answered') AS is_softphone_call
        FROM crm_partner_activities a
        LEFT JOIN users u  ON u.id  = a.created_by  AND u.tenant_id  = $2
        LEFT JOIN users au ON au.id = a.assigned_to AND au.tenant_id = $2
@@ -1005,7 +1005,7 @@ router.get("/:id/activities", requireAuth, crmAuth, async (req, res) => {
       `SELECT a.*, u.display_name AS created_by_name, au.display_name AS assigned_to_name,
               (SELECT COUNT(*) FROM entity_attachments ea
                 WHERE ea.partner_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
-              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id) AS is_softphone_call
+              EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.partner_activity_id = a.id AND pc.status = 'answered') AS is_softphone_call
        FROM crm_partner_activities a
        LEFT JOIN users u  ON u.id  = a.created_by  AND u.tenant_id  = $2
        LEFT JOIN users au ON au.id = a.assigned_to AND au.tenant_id = $2

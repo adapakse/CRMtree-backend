@@ -23,6 +23,7 @@
   },
   "softphone": {
     "incomingTitle": "Входящий звонок от {number}",
+    "missedTitle": "Пропущенный звонок от {number}",
     "outgoingTitle": "Исходящий звонок на {number}",
     "unknownNumber": "Неизвестный номер"
   }

@@ -1082,7 +1082,7 @@ router.get('/:id',
                  'reminder_type',a.reminder_type,'reminder_at',a.reminder_at,
                  'reminder_sent',a.reminder_sent,'priority',a.priority,
                  'call_analysis_nip',a.call_analysis_nip,
-                 'is_softphone_call',EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.lead_activity_id = a.id)
+                 'is_softphone_call',EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.lead_activity_id = a.id AND pc.status = 'answered')
                ) AS act
                FROM crm_lead_activities a
                LEFT JOIN users au  ON au.id  = a.created_by  AND au.tenant_id  = $2
@@ -1537,7 +1537,7 @@ router.get('/:id/activities',
         SELECT a.*, u.display_name AS created_by_name, au.display_name AS assigned_to_name,
                (SELECT COUNT(*) FROM entity_attachments ea
                  WHERE ea.lead_activity_id = a.id AND ea.tenant_id = a.tenant_id)::int AS attachment_count,
-               EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.lead_activity_id = a.id) AS is_softphone_call
+               EXISTS (SELECT 1 FROM pbx_call_log pc WHERE pc.lead_activity_id = a.id AND pc.status = 'answered') AS is_softphone_call
         FROM crm_lead_activities a
         LEFT JOIN users u  ON u.id  = a.created_by  AND u.tenant_id  = $2
         LEFT JOIN users au ON au.id = a.assigned_to AND au.tenant_id = $2

@@ -270,6 +270,47 @@ test('the second analysis of a call moves its follow-up instead of adding anothe
   analyzeOne.mockResolvedValue({ status: 'done' });
 });
 
+describe('missed incoming call', () => {
+  const missCall = (overrides, user) => logCall({
+    direction: 'inbound', status: 'missed', callee_number: undefined, caller_number: PHONE, duration_sec: 0, ...overrides }, user);
+  const readNotes = async () => (await db.query(
+    'SELECT id, type, status, title, assigned_to FROM crm_lead_activities WHERE lead_id = $1 ORDER BY id', [leadId])).rows;
+
+  test('leaves an open note visible on the card, without moving the last activity', async () => {
+    await missCall();
+    expect(await readNotes()).toEqual([expect.objectContaining({
+      type: 'note', status: 'new', title: `Nieodebrane połączenie od ${PHONE}`, assigned_to: rep.id })]);
+    const { body: lead } = await request(app).get(`/api/crm/leads/${leadId}`).set(auth(rep)).expect(200);
+    expect(lead.activities[0].is_softphone_call).toBe(false);
+    const { rows: [{ last_activity_at: lastActivityAt }] } = await db.query('SELECT last_activity_at FROM crm_leads WHERE id = $1', [leadId]);
+    expect(lastActivityAt).toBeNull();
+  });
+
+  test('leaves the note on a partner too', async () => {
+    await db.query('UPDATE crm_partners SET phone = $2 WHERE id = $1', [partnerId, '600 700 800']);
+    await missCall({ caller_number: '600700800' });
+    const { rows } = await db.query('SELECT type, status FROM crm_partner_activities WHERE partner_id = $1', [partnerId]);
+    expect(rows).toEqual([{ type: 'note', status: 'new' }]);
+  });
+
+  test.each([['the same ID', 'pbx-1', 1], ['no ID', undefined, 1], ['different IDs', 'pbx-2', 2]])(
+    'reported by two people at once with %s', async (_, secondId, expectedNotes) => {
+      await Promise.all([missCall({}, rep), missCall({ pbx_call_id: secondId }, colleague)]);
+      expect(await readNotes()).toHaveLength(expectedNotes);
+    });
+
+  test('the note goes away when a colleague answered, unless someone worked on it', async () => {
+    await missCall();
+    const answer = () => logCall({ direction: 'inbound', callee_number: undefined, caller_number: PHONE, duration_sec: 5 }, colleague);
+    await db.query(`UPDATE crm_lead_activities SET body = 'Oddzwonię' WHERE lead_id = $1`, [leadId]);
+    await answer();
+    expect((await readNotes()).map(note => note.type)).toEqual(['note', 'call']);
+    await db.query(`UPDATE crm_lead_activities SET body = NULL WHERE lead_id = $1`, [leadId]);
+    await answer();
+    expect((await readNotes()).map(note => note.type)).toEqual(['call', 'call']);
+  });
+});
+
 test('the tab lists answered calls of the lead or the partner', async () => {
   await logCall();
   await logCall({ status: 'not_answered' });

@@ -23,6 +23,7 @@
   },
   "softphone": {
     "incomingTitle": "Appel entrant de {number}",
+    "missedTitle": "Appel manqué de {number}",
     "outgoingTitle": "Appel sortant vers {number}",
     "unknownNumber": "Numéro inconnu"
   }
