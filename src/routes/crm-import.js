@@ -4,6 +4,7 @@
 //
 // POST /api/crm/import/leads     — upload CSV → import leadów
 // POST /api/crm/import/partners  — upload CSV → import partnerów
+// POST /api/crm/import/projects  — upload CSV → projects with their tasks (projectImportService)
 // GET  /api/crm/import/logs      — historia importów
 // GET  /api/crm/import/template/:type — pobierz szablon CSV
 // ─────────────────────────────────────────────────────────────────
@@ -16,10 +17,12 @@ const db    = require('../config/database');
 const audit = require('../services/auditService');
 const { requireAuth }                  = require('../middleware/auth');
 const { injectAuditContext }           = require('../middleware/errorHandler');
-const { crmAuth, requireCrmManager, loadCrmScope, loadCrmModuleGrants, pushCrmScopeCondition } = require('../middleware/crm-rbac');
+const { crmAuth, requireCrmManager, requireFeature, loadCrmScope, loadCrmModuleGrants, pushCrmScopeCondition } = require('../middleware/crm-rbac');
 const perms                            = require('../services/permissionService');
 const leadStageSvc                     = require('../services/leadStageService');
 const templateSvc                      = require('../services/csvImportTemplateService');
+const projectImportService             = require('../services/projectImportService');
+const { errorBody, httpError }         = require('../utils/httpError');
 
 router.use(requireAuth, injectAuditContext, crmAuth);
 
@@ -29,7 +32,7 @@ const upload = multer({
   limits:  { fileSize: 10 * 1024 * 1024 },
   fileFilter(_req, file, cb) {
     if (!file.originalname.match(/\.(csv|txt)$/i)) {
-      return cb(new Error('Dozwolone tylko pliki .csv'), false);
+      return cb(httpError(422, 'Only .csv files are allowed', 'IMPORT_FILE_TYPE'), false);
     }
     cb(null, true);
   },
@@ -43,22 +46,40 @@ function detectDelimiter(text) {
   return semicolons > commas ? ';' : ',';
 }
 
-function parseCsvBuffer(buffer) {
+// Excel saves "CSV" in the Windows code page, where names such as "Zakończone"
+// are not valid UTF-8 and would never match a dictionary.
+function decodeCsv(buffer) {
+  const text = new TextDecoder('utf-8').decode(buffer);
+  const broken = (text.match(/\uFFFD/g) || []).length;
+  if (!broken) return text;
+  // A single damaged character must not turn a whole UTF-8 file into wrong letters.
+  const readable = (text.match(/[^\x00-\x7F\uFFFD]/g) || []).length;
+  return readable >= broken ? text : new TextDecoder('windows-1250').decode(buffer);
+}
+
+// "stage[new|qualification]" → "stage": the template lists the allowed values in the header.
+const stripHint = header => header.trim().toLowerCase().replace(/\[.*?\]/g, '').trim();
+
+// `checkColumns` may refuse the header before a repeated column overwrites the first one.
+function parseCsvBuffer(buffer, { cleanColumn = stripHint, checkColumns } = {}) {
   return new Promise((resolve, reject) => {
     const records = [];
-    let csvText = buffer.toString('utf8');
+    let csvText = decodeCsv(buffer);
     if (csvText.charCodeAt(0) === 0xFEFF) csvText = csvText.slice(1);
 
     const delimiter = detectDelimiter(csvText);
     console.log('[CRM Import] Wykryty separator:', JSON.stringify(delimiter));
 
+    const readHeader = header => {
+      if (checkColumns) checkColumns(header.map(cleanColumn));
+      return header;
+    };
     Readable.from(csvText)
-      .pipe(parse({ columns: true, skip_empty_lines: true, trim: true, bom: true, delimiter }))
+      .pipe(parse({ columns: readHeader, skip_empty_lines: true, trim: true, bom: true, delimiter }))
       .on('data', row => {
         const normalized = {};
         for (const [k, v] of Object.entries(row)) {
-          // Strip dictionary hints from column names: "stage[new|qual...]" → "stage"
-          const cleanKey = k.trim().toLowerCase().replace(/\[.*?\]/g, '').trim();
+          const cleanKey = cleanColumn(k);
           let value = typeof v === 'string' ? v.trim() : v;
           // Export prefixes formula-like cells with ' (CSV injection guard); drop it on re-import.
           if (typeof value === 'string' && /^'[=+\-@\t\r]/.test(value)) value = value.slice(1);
@@ -119,6 +140,15 @@ async function isNipTaken(tenantId, nip) {
   return rows.length > 0;
 }
 
+async function readMaxRows(tenantId) {
+  try {
+    const { rows } = await db.query(
+      "SELECT value FROM app_settings WHERE key='crm_csv_max_rows' AND tenant_id=$1", [tenantId]
+    );
+    return parseInt(rows[0]?.value) || 5000;
+  } catch (_) { return 5000; }
+}
+
 async function findTenantUserIdByEmail(tenantId, email) {
   const { rows } = await db.query(
     'SELECT id FROM users WHERE email ILIKE $1 AND tenant_id = $2 LIMIT 1',
@@ -135,15 +165,7 @@ router.post('/leads', upload.single('file'), async (req, res, next) => {
   try { records = await parseCsvBuffer(req.file.buffer); }
   catch (e) { return res.status(422).json({ error: `Błąd parsowania CSV: ${e.message}` }); }
 
-  // Limit wierszy z app_settings
-  let maxRows = 5000;
-  try {
-    const { rows } = await db.query(
-      "SELECT value FROM app_settings WHERE key='crm_csv_max_rows' AND tenant_id=$1", [req.tenantId]
-    );
-    if (rows.length) maxRows = parseInt(rows[0].value) || 5000;
-  } catch (_) {}
-
+  const maxRows = await readMaxRows(req.tenantId);
   if (records.length > maxRows) {
     return res.status(422).json({ error: `Plik zawiera ${records.length} wierszy. Limit: ${maxRows}` });
   }
@@ -590,6 +612,90 @@ router.post('/documents', upload.single('file'), async (req, res, next) => {
   });
 });
 
+// ── POST /api/crm/import/projects ─────────────────────────────────
+// The same right as creating a project by hand (routes/projects.js).
+function requireProjectCreator(req, res, next) {
+  if (req.user.is_admin || req.user.can_create_projects) return next();
+  return res.status(403).json({ error: 'No permission to create projects', code: 'PROJECT_CREATE_FORBIDDEN' });
+}
+const projectsAccess = [requireFeature('projects'), requireProjectCreator];
+
+function logImportedProjects(req, importId, projects) {
+  const entries = projects.flatMap(project => [
+    {
+      action: 'project_created', afterState: { name: project.name },
+      metadata: { project_id: project.id, project_key: project.key, import_id: importId },
+    },
+    ...project.tasks.map(task => ({
+      action: 'project_task_created',
+      afterState: { name: task.name, status_id: task.status_id, assignee_ids: task.assignee_ids },
+      metadata: { project_id: project.id, task_id: task.id, task_number: task.task_number, import_id: importId },
+    })),
+  ]);
+  return audit.logMany({
+    user: req.user, entries, ipAddress: req.auditContext?.ipAddress, userAgent: req.auditContext?.userAgent,
+  });
+}
+
+router.post('/projects', ...projectsAccess, loadCrmScope, upload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(422).json({ error: 'A CSV file is required (field: file)', code: 'PROJECT_IMPORT_EMPTY' });
+
+    let records;
+    try {
+      records = await parseCsvBuffer(req.file.buffer, {
+        cleanColumn: projectImportService.cleanColumnName, checkColumns: projectImportService.assertNoRepeatedColumn,
+      });
+    } catch (err) {
+      if (err.status) throw err;
+      return res.status(422).json({
+        error: `The CSV file cannot be read: ${err.message}`,
+        code: 'PROJECT_IMPORT_UNREADABLE', params: { line: err.lines || 1 },
+      });
+    }
+    const rowCount = projectImportService.countRows(records);
+    const maxRows = await readMaxRows(req.tenantId);
+    if (rowCount > maxRows) {
+      return res.status(422).json({
+        error: `The file has ${rowCount} rows. Limit: ${maxRows}`,
+        code: 'PROJECT_IMPORT_TOO_MANY_ROWS', params: { count: rowCount, limit: maxRows },
+      });
+    }
+
+    const { projects, importedRows, errors } = await projectImportService.importProjects({
+      tenantId: req.tenantId, user: req.user, crmScopeUserIds: req.crmScopeUserIds, records,
+    });
+    const skippedRows = rowCount - importedRows;
+    const { rows: [importLog] } = await db.query(
+      `INSERT INTO crm_import_logs
+         (import_type, filename, rows_total, rows_imported, rows_skipped, rows_error, error_details,
+          status, finished_at, imported_by, tenant_id)
+       VALUES ('projects', $1, $2, $3, $4, $5, $6, 'done', now(), $7, $8) RETURNING id`,
+      [req.file.originalname, rowCount, importedRows, skippedRows, errors.length,
+       errors.length ? JSON.stringify(errors.slice(0, 100)) : null, req.user.id, req.tenantId]
+    );
+    await logImportedProjects(req, importLog.id, projects);
+    await audit.log({
+      user:      req.user,
+      action:    'crm_import_projects',
+      afterState: { filename: req.file.originalname, imported: projects.length, errors: errors.length },
+      metadata:  { import_id: importLog.id },
+      ipAddress: req.auditContext?.ipAddress,
+    });
+
+    res.json({
+      import_id: importLog.id, filename: req.file.originalname,
+      rows_total: rowCount, imported: importedRows, skipped: skippedRows,
+      projects_imported: projects.length,
+      tasks_imported: projects.reduce((sum, project) => sum + project.tasks.length, 0),
+      errors_count: errors.length, errors: errors.slice(0, 100),
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json(errorBody(err));
+    next(err);
+  }
+});
+
 // ── GET /api/crm/import/logs ──────────────────────────────────────
 router.get('/logs', async (req, res, next) => {
   try {
@@ -613,10 +719,11 @@ router.get('/logs', async (req, res, next) => {
 });
 
 // ── GET /api/crm/import/template/:type ───────────────────────────
+router.get('/template/projects', ...projectsAccess, (_req, _res, next) => next());
 router.get('/template/:type', async (req, res, next) => {
   try {
-    const template = await templateSvc.buildTemplate(req.params.type, req.tenantId);
-    if (!template) return res.status(404).json({ error: 'Unknown template type. Use: leads, partners or documents' });
+    const template = await templateSvc.buildTemplate(req.params.type, req.tenantId, req.user);
+    if (!template) return res.status(404).json({ error: 'Unknown template type. Use: leads, partners, documents or projects' });
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="import_${req.params.type}_template.csv"`);

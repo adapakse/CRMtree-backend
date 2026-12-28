@@ -23,7 +23,7 @@ const ACCESS_LEVELS = ['full', 'read'];
 
 const KEY_MAX_LENGTH       = 4;
 const KEY_FALLBACK         = 'PRJ';
-const KEY_MAX_SUFFIX_TRIES = 200;
+const KEY_MAX_SUFFIX_TRIES = 9999;
 
 // The PM always edits the whole project and the controller only ever reads,
 // so their access level is not a choice.
@@ -263,23 +263,28 @@ function assertDateOrder(startDate, endDate) {
   }
 }
 
+// The project itself with its creator as the first PM.
+async function insertProject(client, { tenantId, user, name, description, startDate, endDate }) {
+  const key = await generateUniqueKey(client, tenantId, name);
+  const { rows: [project] } = await client.query(
+    `INSERT INTO projects (tenant_id, key, name, description, start_date, end_date, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [tenantId, key, name, description || null, startDate || null, endDate || null, user.id],
+  );
+  await client.query(
+    `INSERT INTO project_members (project_id, user_id, tenant_id, role, access_level, added_by)
+     VALUES ($1, $2, $3, 'pm', 'full', $2)`,
+    [project.id, user.id, tenantId],
+  );
+  return project;
+}
+
 async function createProject({ tenantId, user, name, description, startDate, endDate }) {
   assertDateOrder(startDate, endDate);
   try {
-    return await db.transaction(async (client) => {
-      const key = await generateUniqueKey(client, tenantId, name);
-      const { rows: [project] } = await client.query(
-        `INSERT INTO projects (tenant_id, key, name, description, start_date, end_date, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-        [tenantId, key, name, description || null, startDate || null, endDate || null, user.id],
-      );
-      await client.query(
-        `INSERT INTO project_members (project_id, user_id, tenant_id, role, access_level, added_by)
-         VALUES ($1, $2, $3, 'pm', 'full', $2)`,
-        [project.id, user.id, tenantId],
-      );
-      return project;
-    });
+    return await db.transaction((client) => insertProject(client, {
+      tenantId, user, name, description, startDate, endDate,
+    }));
   } catch (err) {
     // Two projects created at the same moment picked the same key.
     if (err.code === '23505') throw httpError(409, 'Prefiks projektu jest już zajęty — spróbuj ponownie', 'PROJECT_KEY_TAKEN');
@@ -515,7 +520,10 @@ module.exports = {
   MY_ROLE_FILTERS,
   DELAY_REASONS,
   buildKeyBase,
+  resolveAccessLevel,
+  assertRoleMatchesAccountKind,
   searchProjects,
+  insertProject,
   createProject,
   loadProjectForUser,
   listMembers,

@@ -41,6 +41,27 @@ async function findPartner({ tenantId, partnerRef }) {
   return partner || null;
 }
 
+// The company a CSV row names by its tax number: a partner first, then a lead
+// in the user's CRM scope. Spaces, dashes and the PL prefix do not matter.
+async function findCompanyByNip({ tenantId, nip, crmScopeUserIds }) {
+  const plainNip = nip.replace(/[^0-9a-z]/gi, '').toUpperCase().replace(/^PL/, '');
+  if (!plainNip) return null;
+  const sameNip = "regexp_replace(upper(regexp_replace(nip, '[^0-9A-Za-z]', '', 'g')), '^PL', '') = $2";
+  const { rows: [partner] } = await db.query(
+    `SELECT id FROM crm_partners WHERE tenant_id = $1 AND ${sameNip} ORDER BY created_at LIMIT 1`,
+    [tenantId, plainNip],
+  );
+  if (partner) return { partner_id: partner.id, lead_id: null };
+  const { rows: [lead] } = await db.query(
+    `SELECT id FROM crm_leads
+     WHERE tenant_id = $1 AND ${sameNip} AND converted_at IS NULL
+       AND ($3::uuid[] IS NULL OR assigned_to = ANY($3::uuid[]))
+     ORDER BY id LIMIT 1`,
+    [tenantId, plainNip, crmScopeUserIds],
+  );
+  return lead ? { partner_id: null, lead_id: lead.id } : null;
+}
+
 async function setCrmLink({ tenantId, projectId, leadId, partnerRef, crmScopeUserIds }) {
   if (leadId && partnerRef) throw httpError(400, 'Projekt można powiązać z leadem albo z partnerem, nie z oboma', 'PROJECT_LINK_BOTH');
 
@@ -173,6 +194,7 @@ async function listAssignedTasks({ tenantId, viewer, assigneeIds, includeDone = 
 module.exports = {
   findLeadInScope,
   findPartner,
+  findCompanyByNip,
   setCrmLink,
   moveLeadProjectsToPartner,
   listLinkedProjects,
