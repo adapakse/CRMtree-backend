@@ -64,6 +64,79 @@ function incomingMessageText(message) {
   return null;
 }
 
+/** Saves what Meta sent for one company number. Returns 'verified', 'rejected' (signature) or 'skipped' (unknown number). */
+async function processNumber(phoneNumberId, numberValues, { rawBody, signatureHeader }) {
+  const config = await whatsappService.findTenantConfigByPhoneNumberId(phoneNumberId);
+  logger.info('whatsapp webhook config lookup', { configFound: Boolean(config) });
+  if (!config) {
+    // Unknown/disabled phone_number_id — skip it, save nothing.
+    logger.info('whatsapp webhook skipped', { reason: 'NO_CONFIG' });
+    return 'skipped';
+  }
+
+  if (!config.appSecretEncrypted) {
+    logger.warn('WhatsApp webhook: tenant has no app_secret configured, cannot verify signature', {
+      tenantId: config.tenantId,
+    });
+    logger.info('whatsapp webhook skipped', { reason: 'NO_APP_SECRET' });
+    return 'rejected';
+  }
+
+  const appSecret      = decrypt(config.appSecretEncrypted);
+  const signatureValid = whatsappService.verifyWebhookSignature(rawBody, appSecret, signatureHeader);
+  logger.info('whatsapp webhook signature check', { signatureValid });
+  if (!signatureValid) {
+    logger.warn('WhatsApp webhook: signature verification failed', { tenantId: config.tenantId });
+    logger.info('whatsapp webhook skipped', { reason: 'INVALID_SIGNATURE' });
+    return 'rejected';
+  }
+
+  let savedIncomingCount = 0;
+  let updatedStatusCount = 0;
+
+  for (const value of numberValues) {
+    for (const message of value.messages || []) {
+      const incomingBody = incomingMessageText(message);
+      if (incomingBody === null || !message.id) continue;
+
+      const fromDigits = whatsappService.normalizePhoneDigits(message.from);
+      const {
+        leadId, partnerId, conversationMatchFound, crmPhoneMatchFound, assignedTo,
+      } = await whatsappService.resolveIncomingSender(config.tenantId, fromDigits);
+
+      logger.info('whatsapp webhook incoming match', {
+        conversationMatchFound, crmPhoneMatchFound, assignedTo,
+      });
+
+      await whatsappService.saveIncomingMessage({
+        tenantId:      config.tenantId,
+        leadId, partnerId,
+        fromPhone:     fromDigits ? `+${fromDigits}` : String(message.from || ''),
+        toPhone:       config.displayPhoneNumber,
+        body:          incomingBody,
+        metaMessageId: message.id,
+        rawPayload:    message,
+      });
+      savedIncomingCount++;
+    }
+
+    for (const status of value.statuses || []) {
+      if (!status.id || !status.status) continue;
+      await whatsappService.updateMessageStatus({
+        tenantId:      config.tenantId,
+        metaMessageId: status.id,
+        status:        status.status,
+      });
+      updatedStatusCount++;
+    }
+  }
+
+  logger.info('whatsapp webhook processed', {
+    tenantId: config.tenantId, savedIncomingCount, updatedStatusCount,
+  });
+  return 'verified';
+}
+
 router.post('/webhook', async (req, res) => {
   // Diagnostic logging only — never the raw payload, tokens, or app secret.
   const hasRawBody        = Buffer.isBuffer(req.rawBody);
@@ -81,19 +154,29 @@ router.post('/webhook', async (req, res) => {
   try {
     const allChanges    = entries.flatMap(e => Array.isArray(e.changes) ? e.changes : []);
     const values        = allChanges.map(c => c.value).filter(Boolean);
-    const phoneNumberId = values.find(v => v.metadata?.phone_number_id)?.metadata?.phone_number_id;
     const messagesCount = values.reduce((n, v) => n + (Array.isArray(v.messages) ? v.messages.length : 0), 0);
     const statusesCount = values.reduce((n, v) => n + (Array.isArray(v.statuses) ? v.statuses.length : 0), 0);
 
+    // Meta may batch several numbers into one delivery when one app serves more
+    // than one WABA, so every value is routed by its OWN phone_number_id —
+    // taking the first one would file another company's messages under it.
+    const valuesByPhoneNumberId = new Map();
+    for (const value of values) {
+      const phoneNumberId = value.metadata?.phone_number_id;
+      if (!phoneNumberId) continue;
+      if (!valuesByPhoneNumberId.has(phoneNumberId)) valuesByPhoneNumberId.set(phoneNumberId, []);
+      valuesByPhoneNumberId.get(phoneNumberId).push(value);
+    }
+
     logger.info('whatsapp webhook payload summary', {
-      hasPhoneNumberId: Boolean(phoneNumberId),
+      phoneNumberCount: valuesByPhoneNumberId.size,
       changesCount: allChanges.length,
       valuesCount:  values.length,
       messagesCount,
       statusesCount,
     });
 
-    if (!phoneNumberId) {
+    if (valuesByPhoneNumberId.size === 0) {
       // Nothing routable to a tenant — ack so Meta doesn't retry, save nothing.
       // A dashboard "Test" send often hits this, since its sample payload
       // doesn't always carry a real metadata.phone_number_id.
@@ -101,79 +184,23 @@ router.post('/webhook', async (req, res) => {
       return res.status(200).json({ received: true });
     }
 
-    const config = await whatsappService.findTenantConfigByPhoneNumberId(phoneNumberId);
-    logger.info('whatsapp webhook config lookup', { configFound: Boolean(config) });
-    if (!config) {
-      // Unknown/disabled phone_number_id — ack, save nothing.
-      logger.info('whatsapp webhook skipped', { reason: 'NO_CONFIG' });
-      return res.status(200).json({ received: true });
-    }
-
-    if (!config.appSecretEncrypted) {
-      logger.warn('WhatsApp webhook: tenant has no app_secret configured, cannot verify signature', {
-        tenantId: config.tenantId,
-      });
-      logger.info('whatsapp webhook skipped', { reason: 'NO_APP_SECRET' });
-      return res.status(401).json({ error: 'Signature verification not configured for this number' });
-    }
-
-    const appSecret       = decrypt(config.appSecretEncrypted);
     const signatureHeader = req.get('X-Hub-Signature-256');
-    const signatureValid  = whatsappService.verifyWebhookSignature(req.rawBody, appSecret, signatureHeader);
-    logger.info('whatsapp webhook signature check', { signatureValid });
-    if (!signatureValid) {
-      logger.warn('WhatsApp webhook: signature verification failed', { tenantId: config.tenantId });
-      logger.info('whatsapp webhook skipped', { reason: 'INVALID_SIGNATURE' });
+    const results = new Set();
+    for (const [phoneNumberId, numberValues] of valuesByPhoneNumberId) {
+      try {
+        results.add(await processNumber(phoneNumberId, numberValues, { rawBody: req.rawBody, signatureHeader }));
+      } catch (err) {
+        // One company's failure must not lose the messages of the others.
+        logger.error('WhatsApp webhook: processing of a number failed', { error: err.message });
+        results.add('failed');
+      }
+    }
+
+    // A forged or misconfigured delivery is refused, so it shows up in Meta's
+    // webhook error log instead of being acknowledged and silently dropped.
+    if (results.has('rejected') && !results.has('verified') && !results.has('failed')) {
       return res.status(401).json({ error: 'Invalid signature' });
     }
-
-    if (messagesCount === 0 && statusesCount === 0) {
-      logger.info('whatsapp webhook skipped', { reason: 'NO_MESSAGES_OR_STATUSES' });
-    }
-
-    let savedIncomingCount = 0;
-    let updatedStatusCount = 0;
-
-    for (const value of values) {
-      for (const message of value.messages || []) {
-        const incomingBody = incomingMessageText(message);
-        if (incomingBody === null || !message.id) continue;
-
-        const fromDigits = whatsappService.normalizePhoneDigits(message.from);
-        const {
-          leadId, partnerId, conversationMatchFound, crmPhoneMatchFound, assignedTo,
-        } = await whatsappService.resolveIncomingSender(config.tenantId, fromDigits);
-
-        logger.info('whatsapp webhook incoming match', {
-          conversationMatchFound, crmPhoneMatchFound, assignedTo,
-        });
-
-        await whatsappService.saveIncomingMessage({
-          tenantId:      config.tenantId,
-          leadId, partnerId,
-          fromPhone:     fromDigits ? `+${fromDigits}` : String(message.from || ''),
-          toPhone:       config.displayPhoneNumber,
-          body:          incomingBody,
-          metaMessageId: message.id,
-          rawPayload:    message,
-        });
-        savedIncomingCount++;
-      }
-
-      for (const status of value.statuses || []) {
-        if (!status.id || !status.status) continue;
-        await whatsappService.updateMessageStatus({
-          tenantId:      config.tenantId,
-          metaMessageId: status.id,
-          status:        status.status,
-        });
-        updatedStatusCount++;
-      }
-    }
-
-    logger.info('whatsapp webhook processed', {
-      tenantId: config.tenantId, savedIncomingCount, updatedStatusCount,
-    });
 
     res.status(200).json({ received: true });
   } catch (err) {

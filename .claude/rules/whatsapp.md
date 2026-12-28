@@ -79,13 +79,16 @@ Nigdy nie wpisuj do tego pliku ani żadnej dokumentacji prawdziwych wartości ty
   `app_secret` tenanta dopasowanego po `phone_number_id` z payloadu.
 
 Przepływ POST:
-1. Wyciągnij `phone_number_id` z `entry[].changes[].value.metadata`.
+1. Pogrupuj `entry[].changes[].value` po ich własnym `metadata.phone_number_id` — jedna dostawa
+   może nieść numery kilku firm, więc każdy trafia do swojego tenanta (nieznany jest pomijany).
 2. `findTenantConfigByPhoneNumberId()` → dopasuj do `tenant_whatsapp_config`.
-3. Zweryfikuj podpis HMAC kluczem `app_secret` tego tenanta.
+3. Zweryfikuj podpis HMAC kluczem `app_secret` tego tenanta; numer ze złym podpisem jest pomijany,
+   a gdy żaden numer nie przeszedł → `401`. Błąd przy jednym numerze nie zatrzymuje pozostałych.
 4. `value.messages[]` (incoming) → `resolveIncomingSender()` → zapis (`saveIncomingMessage`).
 5. `value.statuses[]` (sent/delivered/read/failed) → `updateMessageStatus()`, dopasowanie po
-   `(tenant_id, meta_message_id)`.
-6. Zawsze `200 {"received":true}`, nawet przy błędzie własnego kodu — inaczej Meta wpada
+   `(tenant_id, meta_message_id)`. Znany status idzie tylko do przodu (sent < failed < delivered < read),
+   bo Meta nie gwarantuje kolejności.
+6. Poza odrzuconym podpisem zawsze `200 {"received":true}`, nawet przy błędzie własnego kodu — inaczej Meta wpada
    w retry storm.
 
 ### Okno 24 h i szablony wiadomości
