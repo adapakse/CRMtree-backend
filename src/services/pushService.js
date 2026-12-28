@@ -3,7 +3,7 @@
 // Firebase Cloud Messaging (HTTP v1).
 //
 // What is pushed (Adam, 2026-10-04): reminders of tasks, a newly assigned
-// task, and becoming the owner of a lead or a partner. The e-mails for the
+// task, a project task waiting for the PM's review, and becoming the owner of a lead or a partner. The e-mails for the
 // same events keep going out; push comes on top of them.
 //
 // Sending is best effort and never throws: a failed or unconfigured push

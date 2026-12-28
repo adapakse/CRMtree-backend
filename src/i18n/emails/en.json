@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> has assigned a task to you:",
     "subject": "[CRMtree] New project task: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "A task is ready for review",
+    "intro": "<strong>{changedByName}</strong> has marked a task in a project you manage as ready for review:",
+    "subject": "[CRMtree] Task ready for review: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Project task reminder",
     "intro": "You have a task that needs your attention:",

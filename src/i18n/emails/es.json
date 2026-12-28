@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> te ha asignado una tarea:",
     "subject": "[CRMtree] Nueva tarea en el proyecto: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Una tarea está lista para revisión",
+    "intro": "<strong>{changedByName}</strong> ha marcado como lista para revisión una tarea de un proyecto que gestionas:",
+    "subject": "[CRMtree] Tarea lista para revisión: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Recordatorio de tarea de proyecto",
     "intro": "Tienes una tarea que requiere tu atención:",

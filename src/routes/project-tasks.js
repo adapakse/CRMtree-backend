@@ -201,6 +201,11 @@ router.patch(
             project: req.project, task, previousEndDate: before.end_date, changedBy: req.user, reason: endDateChangeReason,
           });
         }
+        if ('status_id' in after) {
+          await projectTaskService.notifyManagersOfReview({
+            project: req.project, task, previousStatusId: before.status_id, changedBy: req.user,
+          });
+        }
         if (wasDelayed !== null && ('end_date' in after || 'status_id' in after)) {
           await projectDeadlineNotificationService.notifyIfProjectBecameDelayed({ project: req.project, wasDelayed });
         }

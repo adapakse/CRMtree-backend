@@ -23,6 +23,10 @@
     "body": "{assignerName} · {projectName}",
     "title": "Nouvelle tâche: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "body": "{changedByName} · {projectName}",
+    "title": "À vérifier : {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "body": "{projectName}",
     "title": "Rappel: {taskLabel} {taskName}"

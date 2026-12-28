@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> ti ha assegnato un’attività:",
     "subject": "[CRMtree] Nuova attività nel progetto: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Un'attività è pronta per la verifica",
+    "intro": "<strong>{changedByName}</strong> ha segnalato come pronta per la verifica un'attività di un progetto che gestisci:",
+    "subject": "[CRMtree] Attività da verificare: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Promemoria attività di progetto",
     "intro": "Hai un’attività che richiede la tua attenzione:",

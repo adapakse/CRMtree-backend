@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> dodjeljuje vam zadatak:",
     "subject": "[CRMtree] Novi zadatak u projektu: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Zadatak čeka provjeru",
+    "intro": "<strong>{changedByName}</strong> označava zadatak u projektu kojim upravljate kao spreman za provjeru:",
+    "subject": "[CRMtree] Zadatak za provjeru: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Podsjetnik na zadatak u projektu",
     "intro": "Imate zadatak koji zahtijeva vašu pozornost:",

@@ -644,6 +644,51 @@ async function notifyNewAssignees({ project, task, assigner, assigneeIds }) {
   }
 }
 
+/**
+ * The assignee handed the task over: every PM of the project, except the person
+ * who changed the status, gets an e-mail and a push. Best effort, like notifyNewAssignees.
+ */
+async function notifyManagersOfReview({ project, task, previousStatusId, changedBy }) {
+  if (!task.is_in_review) return;
+  try {
+    const { rows: [previousStatus] } = await db.query(
+      'SELECT is_review FROM project_task_statuses WHERE id = $1', [previousStatusId],
+    );
+    if (previousStatus?.is_review) return;
+    const { rows: managers } = await db.query(
+      `SELECT u.id, u.email, u.display_name, u.tenant_id, u.locale AS user_locale, t.default_locale AS tenant_default_locale
+       FROM project_members m
+       JOIN users u ON u.id = m.user_id AND u.is_active
+       JOIN tenants t ON t.id = m.tenant_id
+       WHERE m.project_id = $1 AND m.role = 'pm' AND u.id <> $2`, [project.id, changedBy.id],
+    );
+    if (!managers.length) return;
+    const taskLabel = `${project.key}-${task.task_number}`;
+    const changedByName = changedBy.display_name || changedBy.email;
+    pushService.sendToUsers({
+      userIds: managers.map((manager) => manager.id),
+      kind: 'projectTaskReadyForReview',
+      params: { taskLabel, taskName: task.name, changedByName, projectName: project.name },
+      data: { source_type: 'project_task', project_id: project.id, task_id: task.id },
+    });
+    await Promise.all(managers.map((manager) => emailUtil.sendProjectTaskReadyForReview({
+      tenantId: manager.tenant_id,
+      to: manager.email,
+      locale: resolveLocale({ userLocale: manager.user_locale, tenantDefaultLocale: manager.tenant_default_locale }),
+      recipientName: manager.display_name,
+      changedByName,
+      projectId: project.id,
+      projectName: project.name,
+      taskId: task.id,
+      taskLabel,
+      taskName: task.name,
+      endDate: task.end_date,
+    })));
+  } catch (err) {
+    logger.warn('Project task review notification failed', { taskId: task.id, error: err.message });
+  }
+}
+
 module.exports = {
   REMINDER_LOCAL_TIME,
   seesOnlyAssignedTasks,
@@ -656,4 +701,5 @@ module.exports = {
   reviewTask,
   listTaskHistory,
   notifyNewAssignees,
+  notifyManagersOfReview,
 };

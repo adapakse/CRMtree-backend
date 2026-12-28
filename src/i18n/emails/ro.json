@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> v-a atribuit o sarcină:",
     "subject": "[CRMtree] Sarcină nouă în proiect: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "O sarcină așteaptă verificarea",
+    "intro": "<strong>{changedByName}</strong> a marcat ca gata de verificare o sarcină dintr-un proiect pe care îl gestionați:",
+    "subject": "[CRMtree] Sarcină de verificat: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Memento pentru sarcina din proiect",
     "intro": "Aveți o sarcină care necesită atenție:",

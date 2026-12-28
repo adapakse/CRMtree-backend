@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> vam dodeljuje nalogo:",
     "subject": "[CRMtree] Nova naloga v projektu: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Naloga čaka na pregled",
+    "intro": "<strong>{changedByName}</strong> je nalogo v projektu, ki ga vodite, označil(a) kot pripravljeno na pregled:",
+    "subject": "[CRMtree] Naloga za pregled: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Opomnik za nalogo v projektu",
     "intro": "Imate nalogo, ki zahteva vašo pozornost:",

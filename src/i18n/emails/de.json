@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> hat Ihnen eine Aufgabe zugewiesen:",
     "subject": "[CRMtree] Neue Projektaufgabe: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Eine Aufgabe wartet auf Prüfung",
+    "intro": "<strong>{changedByName}</strong> hat eine Aufgabe in einem von Ihnen geleiteten Projekt zur Prüfung gemeldet:",
+    "subject": "[CRMtree] Aufgabe zur Prüfung: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Erinnerung an eine Projektaufgabe",
     "intro": "Eine Aufgabe erfordert Ihre Aufmerksamkeit:",

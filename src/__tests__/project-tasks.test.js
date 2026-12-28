@@ -747,3 +747,78 @@ describe('history', () => {
     expect(history.body).toHaveLength(1);
   });
 });
+
+describe('reporting a task as ready for review', () => {
+  const pushService = require('../services/pushService');
+  let secondPm;
+  let sendMailSpy, pushSpy;
+
+  const reviewMails = () => sendMailSpy.mock.calls.map(([mail]) => mail)
+    .filter((mail) => /do weryfikacji|ready for review/i.test(mail.subject));
+  const reviewPushes = () => pushSpy.mock.calls.map(([push]) => push)
+    .filter((push) => push.kind === 'projectTaskReadyForReview');
+
+  beforeAll(async () => {
+    secondPm = await mkUser('tpm2');
+    await db.query("UPDATE users SET locale = 'en' WHERE id = $1", [secondPm.id]);
+    await api('post', `/api/projects/${project.id}/members`, pm).send({ user_id: secondPm.id, role: 'pm' });
+  });
+
+  afterAll(async () => {
+    await api('delete', `/api/projects/${project.id}/members/${secondPm.id}`, pm);
+  });
+
+  beforeEach(() => {
+    sendMailSpy = jest.spyOn(emailUtil, 'sendMail').mockResolvedValue();
+    pushSpy = jest.spyOn(pushService, 'sendToUsers').mockResolvedValue({ sent: 0 });
+  });
+
+  test('a participant reporting a task notifies every PM by e-mail and push, each in their language', async () => {
+    const task = await createTask({ assignee_ids: [worker.id], status_id: statusByName['W toku'], end_date: '2026-12-01' });
+    sendMailSpy.mockClear();
+    pushSpy.mockClear();
+
+    expect((await patchTask(worker, task, { status_id: statusByName['Do weryfikacji'] })).status).toBe(200);
+
+    const mails = reviewMails();
+    expect(mails.map((mail) => mail.to).sort()).toEqual([pm.email, secondPm.email].sort());
+    expect(mails.find((mail) => mail.to === pm.email).subject).toMatch(/^\[CRMtree\] Zadanie do weryfikacji: /);
+    expect(mails.find((mail) => mail.to === secondPm.email).subject).toMatch(/^\[CRMtree\] Task ready for review: /);
+    expect(mails[0].html).toContain(`/projects/${project.id}?task=${task.id}`);
+
+    const [push] = reviewPushes();
+    expect(push.userIds.sort()).toEqual([pm.id, secondPm.id].sort());
+    expect(push.data).toEqual({ source_type: 'project_task', project_id: project.id, task_id: task.id });
+    expect(push.params).toMatchObject({ taskName: 'Zadanie', projectName: 'Test Zadań' });
+  });
+
+  test('the PM who moves the task is not notified, the other PM is', async () => {
+    const task = await createTask({ status_id: statusByName['W toku'] });
+    expect((await patchTask(pm, task, { status_id: statusByName['Do weryfikacji'] })).status).toBe(200);
+    expect(reviewMails().map((mail) => mail.to)).toEqual([secondPm.email]);
+    expect(reviewPushes()[0].userIds).toEqual([secondPm.id]);
+  });
+
+  test('other status changes and other edits notify nobody', async () => {
+    const task = await createTask({ assignee_ids: [worker.id] });
+    await patchTask(worker, task, { status_id: statusByName['W toku'] });
+    await patchTask(worker, task, { name: 'Inna nazwa' });
+    expect(reviewMails()).toEqual([]);
+    await patchTask(worker, task, { status_id: statusByName['Do weryfikacji'] });
+    sendMailSpy.mockClear();
+    pushSpy.mockClear();
+
+    expect((await patchTask(controller, task, { status_id: statusByName['W toku'] })).status).toBe(200);
+    await patchTask(pm, task, { status_id: statusByName['Zakończone'] });
+    expect(reviewMails()).toEqual([]);
+    expect(reviewPushes()).toEqual([]);
+  });
+
+  test('a failing mail server does not break the status change', async () => {
+    sendMailSpy.mockRejectedValue(new Error('SMTP down'));
+    const task = await createTask({ assignee_ids: [worker.id], status_id: statusByName['W toku'] });
+    const res = await patchTask(worker, task, { status_id: statusByName['Do weryfikacji'] });
+    expect(res.status).toBe(200);
+    expect(res.body.status_id).toBe(statusByName['Do weryfikacji']);
+  });
+});
