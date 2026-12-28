@@ -158,6 +158,11 @@
     "intro": "Пользователем <strong>{assignerName}</strong> вам назначена задача:",
     "subject": "[CRMtree] Новая задача в проекте: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Задача ждёт проверки",
+    "intro": "<strong>{changedByName}</strong> отмечает задачу в проекте, которым вы управляете, как готовую к проверке:",
+    "subject": "[CRMtree] Задача на проверку: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Напоминание о задаче в проекте",
     "intro": "У вас есть задача, требующая внимания:",

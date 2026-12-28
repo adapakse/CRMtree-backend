@@ -1008,6 +1008,54 @@ async function sendProjectTaskEndDateChanged({
 }
 
 /**
+ * Somebody other than the receiving PM moved a task into a review status
+ * (reported it as ready). Sent by projectTaskService.notifyManagersOfReview.
+ */
+async function sendProjectTaskReadyForReview({
+  to,
+  locale,
+  recipientName,
+  changedByName,
+  projectId,
+  projectName,
+  taskId,
+  taskLabel,   // e.g. "WSC-12"
+  taskName,
+  endDate,     // "YYYY-MM-DD" or null
+  tenantId,
+}) {
+  const appUrl = await appUrlFor(tenantId);
+  if (!to) return;
+
+  const t = emailTexts(locale);
+
+  await module.exports.sendMail({
+    to,
+    subject: t('projectTaskReadyForReview.subject', { taskLabel, taskName }),
+    html: template(locale, `
+      <h2>${t('projectTaskReadyForReview.heading')}</h2>
+      <p>${t('common.greeting', { name: escapeHtml(recipientName || '') })}</p>
+      <p>${t('projectTaskReadyForReview.intro', { changedByName: escapeHtml(changedByName) })}</p>
+      <div class="info-box">
+        <div class="info-row">
+          <span class="info-label">${t('labels.project')}</span>
+          <span class="info-val">${escapeHtml(projectName)}</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">${t('labels.task')}</span>
+          <span class="info-val"><strong>${escapeHtml(taskLabel)} ${escapeHtml(taskName)}</strong></span>
+        </div>
+        ${endDate ? `<div class="info-row">
+          <span class="info-label">${t('labels.dueDate')}</span>
+          <span class="info-val">${formatDateOnly(locale, endDate)}</span>
+        </div>` : ''}
+      </div>
+      <a href="${projectTaskUrl(appUrl, projectId, taskId)}" class="btn">${t('common.openTask')}</a>
+    `),
+  });
+}
+
+/**
  * A change made the project delayed: a not-done task now ends after the project's end date.
  */
 async function sendProjectDelayed({
@@ -1254,6 +1302,7 @@ module.exports = {
   logEmailMode,
   sendDailyDigest,
   sendProjectTaskEndDateChanged,
+  sendProjectTaskReadyForReview,
   sendProjectDelayed,
   sendProjectDeadlineSummary,
   sendProjectTaskReminder,

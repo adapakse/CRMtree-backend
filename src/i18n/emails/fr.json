@@ -158,6 +158,11 @@
     "intro": "<strong>{assignerName}</strong> vous a assigné une tâche :",
     "subject": "[CRMtree] Nouvelle tâche de projet : {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Une tâche est prête à être vérifiée",
+    "intro": "<strong>{changedByName}</strong> a signalé comme prête à être vérifiée une tâche d'un projet que vous gérez :",
+    "subject": "[CRMtree] Tâche à vérifier : {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Rappel de tâche de projet",
     "intro": "Une tâche requiert votre attention :",

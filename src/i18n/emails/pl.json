@@ -158,6 +158,11 @@
     "intro": "Użytkownik <strong>{assignerName}</strong> przypisał Ci zadanie:",
     "subject": "[CRMtree] Nowe zadanie w projekcie: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "heading": "Zadanie czeka na weryfikację",
+    "intro": "Użytkownik <strong>{changedByName}</strong> zgłosił jako gotowe zadanie w projekcie, którym zarządzasz:",
+    "subject": "[CRMtree] Zadanie do weryfikacji: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "heading": "⏰ Przypomnienie o zadaniu w projekcie",
     "intro": "Masz zadanie wymagające uwagi:",

@@ -16,16 +16,18 @@ function keptSource(source) {
   return KEPT_CONTACT_SOURCES.includes(source) ? source : null;
 }
 
-// Każdy numer jako osobny kontakt (sam telefon), bez numerów, które już mają
-// knownContacts (porównanie po cyfrach).
-function phoneContactsToAdd(knownContacts, phones, source) {
+// Każdy numer jako osobny kontakt, bez numerów, które już mają knownContacts
+// (porównanie po cyfrach). Z person przechodzi imię i stanowisko osoby, do której
+// numery wpisano: kontakt ma jedno pole telefonu, więc drugi numer tej samej osoby
+// to jej drugi wpis. E-mail się nie powtarza, rola osoby decyzyjnej też nie.
+function phoneContactsToAdd(knownContacts, phones, source, person = {}) {
   const knownDigits = new Set(knownContacts.map(c => phoneDigits(c?.phone)).filter(Boolean));
   const added = [];
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (!digits || knownDigits.has(digits)) continue;
     knownDigits.add(digits);
-    added.push({ name: null, title: null, email: null, phone, role: null, source });
+    added.push({ name: person.name || null, title: person.title || null, email: null, phone, role: null, source });
   }
   return added;
 }

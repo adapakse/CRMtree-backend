@@ -661,13 +661,20 @@ async function saveIncomingMessage({ tenantId, leadId, partnerId, fromPhone, toP
   );
 }
 
+// Meta does not guarantee the order of status webhooks — "delivered" can
+// arrive after "read". A known status therefore only moves forward; anything
+// Meta adds later is still written as-is, as before.
+const STATUS_RANK = { sent: 1, failed: 2, delivered: 3, read: 4 };
+
 // No-op if the message isn't found (e.g. status arrived for a message this
 // tenant sent before whatsapp_messages existed, or an id typo from Meta).
 async function updateMessageStatus({ tenantId, metaMessageId, status }) {
   if (!metaMessageId || !status) return;
   await pool.query(
-    `UPDATE whatsapp_messages SET status = $1 WHERE tenant_id = $2 AND meta_message_id = $3`,
-    [status, tenantId, metaMessageId],
+    `UPDATE whatsapp_messages SET status = $1
+     WHERE tenant_id = $2 AND meta_message_id = $3
+       AND ($4::int IS NULL OR COALESCE(($5::jsonb ->> status)::int, 0) < $4::int)`,
+    [status, tenantId, metaMessageId, STATUS_RANK[status] ?? null, JSON.stringify(STATUS_RANK)],
   );
 }
 

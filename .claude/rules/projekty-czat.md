@@ -50,6 +50,8 @@ paths:
 - **Dwa kroki:** osoba przypisana przenosi zadanie do statusu oznaczonego `is_review`
   (`project_task_statuses.is_review`, migracja 0353; domyślnie „Do weryfikacji”), a PM albo admin
   tenanta decyduje: `POST /api/projects/:id/tasks/:taskId/review` z `decision: accept | return`.
+  Wejście zadania w taki status wysyła PM-om projektu (poza osobą, która je przeniosła) e-mail i push
+  `projectTaskReadyForReview` (`notifyManagersOfReview`).
 - **Akceptacja** przenosi zadanie do pierwszego aktywnego statusu kategorii `done`. **Zwrot wymaga
   komentarza**, przenosi zadanie do pierwszego aktywnego statusu `in_progress`, który nie jest
   statusem akceptacji, i zapisuje komentarz jako wiadomość w czacie zadania

@@ -23,6 +23,10 @@
     "body": "{assignerName} · {projectName}",
     "title": "Nova naloga: {taskLabel} {taskName}"
   },
+  "projectTaskReadyForReview": {
+    "body": "{changedByName} · {projectName}",
+    "title": "Za pregled: {taskLabel} {taskName}"
+  },
   "projectTaskReminder": {
     "body": "{projectName}",
     "title": "Opomnik: {taskLabel} {taskName}"
