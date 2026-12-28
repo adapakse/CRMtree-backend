@@ -29,6 +29,7 @@ const contactSuggestionsSvc = require('../services/contactSuggestionsService');
 const { logLeadOwnerChange } = require('../services/leadOwnerAuditService');
 const { autoSaveLeadContacts } = require('../services/gmailProcessor');
 const { isAllowedLogoUpdate } = require('../utils/logoPath');
+const { ANSWERED_AFTER_MISSED_SQL } = require('../utils/missedCallsSql');
 
 router.use(requireAuth, injectAuditContext, crmAuth, loadCrmScope, loadCrmModuleGrants('leads'));
 
@@ -182,7 +183,7 @@ router.get('/',
                  AND NOT EXISTS (
                    SELECT 1 FROM pbx_call_log c2
                    WHERE c2.lead_id = c.lead_id AND c2.tenant_id = c.tenant_id
-                     AND c2.status = 'answered' AND c2.started_at > c.started_at
+                     AND ${ANSWERED_AFTER_MISSED_SQL}
                  ))::int AS missed_call_count
           FROM crm_leads l
           LEFT JOIN users u ON u.id = l.assigned_to AND u.tenant_id = $1

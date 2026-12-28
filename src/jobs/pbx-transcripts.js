@@ -15,6 +15,7 @@ async function tick() {
   try {
     await pbxTranscriptService.processDueTranscripts();
     await pbxTranscriptService.processDueAnalyses();
+    await pbxTranscriptService.resumeInterruptedAnalyses();
   } catch (err) {
     logger.error('[pbx-transcripts] Tick error', { error: err.message });
   } finally {

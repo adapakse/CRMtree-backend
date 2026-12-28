@@ -22,6 +22,7 @@ const pbxTranscriptService = require("../services/pbxTranscriptService");
 const { resolveLocale } = require("../config/locales");
 const logger   = require("../utils/logger");
 const { isAllowedLogoUpdate } = require("../utils/logoPath");
+const { ANSWERED_AFTER_MISSED_SQL } = require("../utils/missedCallsSql");
 
 // Wspólne middleware dla wszystkich tras (requireAuth + crmAuth są też per-route dla jasności)
 router.use(requireAuth, crmAuth, loadCrmScope, loadCrmModuleGrants("partners"));
@@ -298,7 +299,7 @@ router.get("/", requireAuth, crmAuth, async (req, res) => {
                    AND NOT EXISTS (
                      SELECT 1 FROM pbx_call_log c2
                      WHERE c2.partner_id = c.partner_id AND c2.tenant_id = c.tenant_id
-                       AND c2.status = 'answered' AND c2.started_at > c.started_at
+                       AND ${ANSWERED_AFTER_MISSED_SQL}
                    ))::int AS missed_call_count,
               (SELECT COUNT(*) FROM crm_partner_documents WHERE partner_id = p.id AND tenant_id = p.tenant_id)::int AS doc_count,
               p.churn_exempt,
