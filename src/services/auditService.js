@@ -61,6 +61,35 @@ async function log({
 }
 
 /**
+ * Write many entries of one user at once (an import creates thousands).
+ * `entries` are { action, afterState, metadata }.
+ */
+async function logMany({ user, entries, ipAddress, userAgent }) {
+  if (!entries.length) return;
+  try {
+    await db.query(
+      `INSERT INTO audit_logs
+         (user_id, user_email, user_name, action, after_state, metadata, ip_address, user_agent, tenant_id)
+       SELECT $1::uuid, $2::text, $3::text, r.action::audit_action, r."afterState", r.metadata,
+              $4::inet, $5::text, $6::uuid
+       FROM jsonb_to_recordset($7::jsonb) AS r(action text, "afterState" jsonb, metadata jsonb)`,
+      [
+        user?.id || null,
+        user?.email || null,
+        user?.display_name || user?.name || null,
+        ipAddress || null,
+        userAgent || null,
+        user?.tenant_id || null,
+        JSON.stringify(entries),
+      ],
+    );
+  } catch (err) {
+    // Audit failures must never crash the main request
+    logger.error("Failed to write audit logs", { count: entries.length, error: err.message });
+  }
+}
+
+/**
  * Query audit logs with filtering and pagination.
  * Admin-only endpoint.
  *
@@ -152,4 +181,4 @@ async function queryLogs({
   };
 }
 
-module.exports = { log, queryLogs };
+module.exports = { log, logMany, queryLogs };

@@ -24,7 +24,8 @@ paths:
 - Gotowa transkrypcja (i notatka handlowca) idzie raz do analizatora rozmów, gdy NIP ma 10 cyfr
   (`analysis_sent_at`). Analiza czeka na notatkę do 10 minut od końca rozmowy; późniejsza notatka
   dopisuje się do tej samej rozmowy i uruchamia analizę drugi raz (tak jak w WorkTrips.doc);
-  otwarte zadanie follow-up z pierwszej analizy zmienia wtedy termin, drugie nie powstaje. To płatne wywołanie AI na każdą taką rozmowę.
+  otwarte zadanie follow-up z pierwszej analizy zmienia wtedy termin, drugie nie powstaje. Firma ze statusem
+  `hold` lub `archived` dostaje tylko notatkę, bez analizy. Analizę przerwaną restartem job ponawia po 15 min (starszą niż doba tylko odkłada do `pending`). To płatne wywołanie AI na każdą taką rozmowę.
 - Karty leada i partnera oznaczają odebrane rozmowy `is_softphone_call`; frontend pokazuje je tylko
   w zakładce „Transkrypcje rozmów”.
 

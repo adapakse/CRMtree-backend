@@ -40,6 +40,7 @@ function errorHandler(err, req, res, next) {
 
   res.status(status).json({
     error: status < 500 ? err.message : "Internal server error",
+    ...(status < 500 && err.code ? { code: err.code } : {}),
     ...(isDev && status >= 500 ? { stack: err.stack } : {}),
   });
 }

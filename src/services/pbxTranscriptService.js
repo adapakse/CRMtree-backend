@@ -301,7 +301,7 @@ async function createMissedCallNote(call) {
 
 /**
  * Somebody answered the call, so the notes left by the others who heard it ring
- * go away, unless someone already worked on them. An answered call is saved when
+ * (or by this person's second tab) go away, unless someone already worked on them. An answered call is saved when
  * it ends, so it was picked up its duration ago.
  */
 async function removeMissedNotesOfAnsweredCall(call) {
@@ -309,11 +309,11 @@ async function removeMissedNotesOfAnsweredCall(call) {
     await db.query(
       `DELETE FROM ${table} a USING pbx_call_log c
         WHERE a.id = c.${column} AND a.tenant_id = $1 AND a.type = 'note' AND a.status = 'new' AND a.body IS NULL
-          AND c.tenant_id = $1 AND c.status = 'missed' AND c.direction = 'inbound' AND c.user_id <> $2
-          AND RIGHT(REGEXP_REPLACE(c.caller_number, '[^0-9]', '', 'g'), 9) = $3
-          AND c.created_at BETWEEN now() - ($4::int * interval '1 second') - interval '45 seconds'
-                               AND now() - ($4::int * interval '1 second') + interval '45 seconds'`,
-      [call.tenant_id, call.user_id, lastNineDigits(call.caller_number), call.duration_sec]
+          AND c.tenant_id = $1 AND c.status = 'missed' AND c.direction = 'inbound'
+          AND RIGHT(REGEXP_REPLACE(c.caller_number, '[^0-9]', '', 'g'), 9) = $2
+          AND c.created_at BETWEEN now() - ($3::int * interval '1 second') - interval '45 seconds'
+                               AND now() - ($3::int * interval '1 second') + interval '45 seconds'`,
+      [call.tenant_id, lastNineDigits(call.caller_number), call.duration_sec]
     );
   }
 }
@@ -416,10 +416,17 @@ async function sendToAnalysis(callLogId) {
     return;
   }
 
-  analyzeInBackground(call);
+  await analyzeUnlessParked(call);
 }
 
-function analyzeInBackground(call, options) {
+/** A company on hold or archived keeps its status: the call is added to its notes, without a paid analysis. */
+async function analyzeUnlessParked(call, options) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM call_analysis_companies WHERE tenant_id = $1 AND nip = $2 AND analysis_status IN ('hold', 'archived')`,
+    [call.tenant_id, call.nip]
+  );
+  if (rows.length) return;
+  // In the background: the analysis takes several seconds.
   callAnalysisService.analyzeOne(call.tenant_id, call.nip, options).catch(err =>
     logger.warn('[PBX] Analysis after a call failed', { callLogId: call.id, error: err.message }));
 }
@@ -432,7 +439,7 @@ async function sendLateNote(call) {
     logger.warn('[PBX] Late note not sent to the analysis', { callLogId: call.id, error: err.message });
     return;
   }
-  analyzeInBackground(call, { repeatedSince: call.analysis_sent_at });
+  await analyzeUnlessParked(call, { repeatedSince: call.analysis_sent_at });
 }
 
 // ── Transcript queue ──────────────────────────────────────────────
@@ -467,6 +474,29 @@ async function processDueAnalyses() {
     [BATCH_SIZE]
   );
   for (const call of calls) await sendToAnalysis(call.id);
+}
+
+/**
+ * A restart in the middle of an analysis leaves the company as "analyzing", which
+ * no list action touches. A recent one is analysed again; an older one only goes
+ * back to "pending", so that a backlog does not start paid calls by itself.
+ */
+async function resumeInterruptedAnalyses() {
+  const { rows: companies } = await db.query(
+    `UPDATE call_analysis_companies c
+        SET analysis_status = CASE WHEN due.is_recent THEN 'analyzing' ELSE 'pending' END, updated_at = now()
+       FROM (SELECT tenant_id, nip, updated_at > now() - interval '1 day' AS is_recent
+               FROM call_analysis_companies
+              WHERE analysis_status = 'analyzing' AND updated_at < now() - interval '15 minutes'
+              LIMIT $1
+              FOR UPDATE SKIP LOCKED) due
+      WHERE c.tenant_id = due.tenant_id AND c.nip = due.nip
+      RETURNING c.tenant_id, c.nip, due.is_recent`,
+    [BATCH_SIZE]
+  );
+  for (const { tenant_id, nip, is_recent } of companies) {
+    if (is_recent) await callAnalysisService.analyzeOne(tenant_id, nip);
+  }
 }
 
 async function retryLater(call, error) {
@@ -596,6 +626,6 @@ async function listForCompany(tenantId, { leadId = null, partnerId = null }) {
 }
 
 module.exports = {
-  registerCall, processDueTranscripts, processDueAnalyses, saveNote, listForCompany, findCompanyByPhone, normalizeNip,
+  registerCall, processDueTranscripts, processDueAnalyses, resumeInterruptedAnalyses, saveNote, listForCompany, findCompanyByPhone, normalizeNip,
   assembleTranscript, initialTranscriptStatus, isTranscriptDone, maxWaitMs,
 };

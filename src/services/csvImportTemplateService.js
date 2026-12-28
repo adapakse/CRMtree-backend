@@ -11,12 +11,15 @@
 
 const db = require('../config/database');
 const leadStageSvc = require('./leadStageService');
+const projectConfigService = require('./projectConfigService');
+const { CUSTOM_FIELD_PREFIX, PROJECT_STATUSES } = require('./projectImportService');
 
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF'];
 const PARTNER_STATUSES = ['onboarding', 'active', 'inactive', 'churned'];
 const PARTNER_LANGUAGES = ['Polski', 'Angielski', 'Niemiecki', 'Rumuński', 'Rosyjski'];
 const COMMISSION_BASES = ['nie_dotyczy', 'segmenty', 'rezerwacje', 'progi_obrotowe'];
 const DATE_HINT = 'format:YYYY-MM-DD';
+const PARTICIPANT_HINT = ['email', 'email:read'];
 const DELIMITER = ';';
 
 // Invoices need amounts and a PDF, which a CSV row cannot carry — they are
@@ -78,18 +81,28 @@ function csvCell(value) {
   return /[",;\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+// The import cuts the hint off at the first "]", so values that contain one
+// cannot be listed in the header.
 function headerColumn(name, values) {
-  return values && values.length ? `${name}[${values.join('|')}]` : name;
+  if (!values || !values.length || values.some(value => String(value).includes(']'))) return name;
+  return `${name}[${values.join('|')}]`;
 }
 
 function pick(values, preferred) {
   return values.find(value => value === preferred) || values[0] || '';
 }
 
-function toCsv(columns) {
+// `column.example` is one value, or — when the template has several example
+// rows — a list with the value of each row.
+function toCsv(columns, exampleRowCount = 1) {
   const header = columns.map(column => csvCell(headerColumn(column.name, column.values))).join(DELIMITER);
-  const example = columns.map(column => csvCell(column.example)).join(DELIMITER);
-  return `${header}\n${example}`;
+  const lines = [header];
+  for (let row = 0; row < exampleRowCount; row++) {
+    lines.push(columns
+      .map(column => csvCell(Array.isArray(column.example) ? column.example[row] : column.example))
+      .join(DELIMITER));
+  }
+  return lines.join('\n');
 }
 
 async function buildLeadsTemplate(tenantId) {
@@ -218,15 +231,69 @@ async function buildDocumentsTemplate(tenantId) {
   ]);
 }
 
+// The finished example task must not be completed in the future.
+const daysFromToday = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+
+const CUSTOM_FIELD_HINTS = {
+  date: [DATE_HINT],
+  number: ['format:1234.50'],
+  money: ['format:1234.50 PLN'],
+};
+
+// One example project: a finished task, a parent task in progress and its
+// subtask. The project columns repeat in every row, the people are the person
+// who downloads the template.
+async function buildProjectsTemplate(tenantId, user) {
+  const config = await projectConfigService.getConfig(tenantId);
+  const active = items => items.filter(item => item.is_active);
+  const names = items => active(items).map(item => item.name);
+  const statuses = active(config.statuses);
+  const types = names(config.types);
+  const priorities = names(config.priorities);
+  const statusOf = category => (statuses.find(status => status.category === category) || statuses[0])?.name;
+  const hasDoneStatus = statuses.some(status => status.category === 'done');
+
+  return toCsv([
+    { name: 'project_name', example: 'Wdrożenie CRM - Przykładowy Klient' },
+    { name: 'project_description', example: 'Przykładowy projekt z szablonu importu' },
+    { name: 'project_status', values: PROJECT_STATUSES, example: 'open' },
+    { name: 'project_start_date', values: [DATE_HINT], example: daysFromToday(-14) },
+    { name: 'project_end_date', values: [DATE_HINT], example: daysFromToday(60) },
+    { name: 'project_company_nip', example: '' },
+    { name: 'project_managers', values: ['email'], example: user.email },
+    { name: 'project_internal_participants', values: PARTICIPANT_HINT, example: '' },
+    { name: 'project_external_participants', values: PARTICIPANT_HINT, example: '' },
+    { name: 'project_controllers', values: ['email'], example: '' },
+    { name: 'task_id', example: ['1', '2', '3'] },
+    { name: 'parent_task_id', example: ['', '', '2'] },
+    { name: 'task_name', example: ['Spotkanie startowe', 'Konfiguracja systemu', 'Import leadów'] },
+    { name: 'task_description', example: ['Ustalenie zakresu i terminów', '', 'Plik od klienta'] },
+    { name: 'task_type', values: types, example: [types[1] || types[0], types[0], types[0]] },
+    { name: 'task_status', values: statuses.map(status => status.name), example: [statusOf('done'), statusOf('in_progress'), statusOf('todo')] },
+    { name: 'task_priority', values: priorities, example: [priorities[0], priorities[1] || priorities[0], priorities[0]] },
+    { name: 'task_start_date', values: [DATE_HINT], example: [daysFromToday(-14), daysFromToday(-13), daysFromToday(-7)] },
+    { name: 'task_end_date', values: [DATE_HINT], example: [daysFromToday(-14), daysFromToday(14), daysFromToday(7)] },
+    { name: 'task_end_time', values: ['format:HH:MM'], example: ['10:00', '', ''] },
+    { name: 'task_completed_date', values: [DATE_HINT], example: [hasDoneStatus ? daysFromToday(-14) : '', '', ''] },
+    { name: 'task_assignees', values: ['email|email'], example: user.email },
+    ...active(config.field_definitions).map(field => ({
+      name: `${CUSTOM_FIELD_PREFIX}${field.name}`,
+      values: field.field_type === 'list' ? field.options : CUSTOM_FIELD_HINTS[field.field_type],
+      example: '',
+    })),
+  ], 3);
+}
+
 const BUILDERS = {
   leads: buildLeadsTemplate,
   partners: buildPartnersTemplate,
   documents: buildDocumentsTemplate,
+  projects: buildProjectsTemplate,
 };
 
-async function buildTemplate(type, tenantId) {
+async function buildTemplate(type, tenantId, user) {
   const builder = BUILDERS[type];
-  return builder ? builder(tenantId) : null;
+  return builder ? builder(tenantId, user) : null;
 }
 
 module.exports = {

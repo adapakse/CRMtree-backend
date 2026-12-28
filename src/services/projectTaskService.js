@@ -21,6 +21,8 @@
 // original_end_date — the first end date the task ever had, never overwritten
 // — and completed_at, set while the task is in a "done" status.
 
+const { randomUUID } = require('crypto');
+
 const db = require('../config/database');
 const logger = require('../utils/logger');
 const emailUtil = require('../utils/email');
@@ -385,6 +387,65 @@ async function replaceAssignees(client, tenantId, taskId, assigneeIds) {
   }
 }
 
+// Writes tasks that have already been validated, in one go, and gives them the
+// next numbers of their project in the given order. A task may bring its own
+// `id`, so that another task of the same call can name it as its parent.
+// `completedDate` is for work finished in the past: the given day, or null when
+// the day is unknown. Left out, a task in a finished status is completed now.
+async function insertTasks(client, { tenantId, projectId, creatorId, tasks }) {
+  if (!tasks.length) return [];
+  const { rows: [counter] } = await client.query(
+    `UPDATE projects SET next_task_number = next_task_number + $2::int
+     WHERE id = $1 RETURNING next_task_number - $2::int AS first_number`,
+    [projectId, tasks.length],
+  );
+  const created = tasks.map((task, index) => ({
+    id: task.id || randomUUID(),
+    task_number: counter.first_number + index,
+  }));
+  const rows = tasks.map(({ statusId, customValues, completedDate, input }, index) => ({
+    ...created[index],
+    name: input.name,
+    description: input.description || null,
+    type_id: input.type_id || null,
+    status_id: statusId,
+    priority_id: input.priority_id || null,
+    start_date: input.start_date || null,
+    end_date: input.end_date || null,
+    end_time: input.end_time || null,
+    parent_task_id: input.parent_task_id || null,
+    custom_values: customValues,
+    is_past: completedDate !== undefined,
+    completed_on: completedDate || null,
+  }));
+  await client.query(
+    `INSERT INTO project_tasks
+       (id, tenant_id, project_id, task_number, name, description, type_id, status_id, priority_id,
+        start_date, end_date, original_end_date, parent_task_id, custom_values, created_by, end_time, completed_at)
+     SELECT r.id, $1, $2, r.task_number, r.name, r.description, r.type_id, r.status_id, r.priority_id,
+            r.start_date, r.end_date, r.end_date, r.parent_task_id, r.custom_values, $3, r.end_time,
+            CASE WHEN s.category <> 'done' THEN NULL
+                 WHEN r.is_past THEN (r.completed_on + time '12:00') AT TIME ZONE $5
+                 ELSE now() END
+     FROM jsonb_to_recordset($4::jsonb) AS r(
+            id uuid, task_number int, name text, description text, type_id uuid, status_id uuid, priority_id uuid,
+            start_date date, end_date date, end_time time, parent_task_id uuid, custom_values jsonb,
+            is_past boolean, completed_on date)
+     JOIN project_task_statuses s ON s.id = r.status_id`,
+    [tenantId, projectId, creatorId, JSON.stringify(rows), projectDeadlineService.TIME_ZONE],
+  );
+  const assignees = tasks.flatMap((task, index) =>
+    [...new Set(task.assigneeIds)].map((userId) => ({ task_id: created[index].id, user_id: userId })));
+  if (assignees.length) {
+    await client.query(
+      `INSERT INTO project_task_assignees (task_id, user_id, tenant_id)
+       SELECT r.task_id, r.user_id, $1 FROM jsonb_to_recordset($2::jsonb) AS r(task_id uuid, user_id uuid)`,
+      [tenantId, JSON.stringify(assignees)],
+    );
+  }
+  return created;
+}
+
 async function createTask({ tenantId, project, actor, input }) {
   if (!actor.canManage) throw httpError(403, 'Zadania zakłada PM projektu', 'TASK_CREATE_PM_ONLY');
 
@@ -403,24 +464,10 @@ async function createTask({ tenantId, project, actor, input }) {
   const customValues = mergeCustomValues(projectFields, {}, input.custom_values || {});
 
   const taskId = await db.transaction(async (client) => {
-    const { rows: [counter] } = await client.query(
-      `UPDATE projects SET next_task_number = next_task_number + 1
-       WHERE id = $1 RETURNING next_task_number - 1 AS task_number`,
-      [project.id],
-    );
-    const { rows: [created] } = await client.query(
-      `INSERT INTO project_tasks
-         (tenant_id, project_id, task_number, name, description, type_id, status_id, priority_id,
-          start_date, end_date, original_end_date, parent_task_id, custom_values, created_by, end_time)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $10::date, $11, $12::jsonb, $13, $14::time)
-       RETURNING id`,
-      [tenantId, project.id, counter.task_number, input.name, input.description || null,
-       input.type_id || null, statusId, input.priority_id || null,
-       input.start_date || null, input.end_date || null, input.parent_task_id || null,
-       JSON.stringify(customValues), actor.user.id, input.end_time || null],
-    );
-    await replaceAssignees(client, tenantId, created.id, assigneeIds);
-    await syncCompletedAt(client, created.id);
+    const [created] = await insertTasks(client, {
+      tenantId, projectId: project.id, creatorId: actor.user.id,
+      tasks: [{ statusId, customValues, assigneeIds, input }],
+    });
     if (input.reminder_type) await applyReminder(client, created.id, input.reminder_type, input.reminder_at);
     return created.id;
   });
@@ -602,6 +649,8 @@ module.exports = {
   seesOnlyAssignedTasks,
   listTasks,
   getTask,
+  cleanCustomValue,
+  insertTasks,
   createTask,
   updateTask,
   reviewTask,

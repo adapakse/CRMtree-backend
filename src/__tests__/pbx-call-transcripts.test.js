@@ -253,7 +253,12 @@ test('a note added after the analysis joins the same call and is analysed again'
 test('the second analysis of a call moves its follow-up instead of adding another', async () => {
   analyzeOne.mockImplementation(realAnalyzeOne);
   const answer = followUpDate => ({ content: JSON.stringify({ score: 60, summary: 'x', follow_up_required: true, follow_up_date_iso: followUpDate }) });
-  const inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  // A follow-up never lands on a weekend, so neither do the dates given here.
+  const inDays = days => {
+    const date = new Date(Date.now() + days * 86_400_000);
+    while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
+    return date.toISOString().slice(0, 10);
+  };
   callAi.mockResolvedValueOnce(answer(inDays(10))).mockResolvedValueOnce(answer(inDays(20)));
 
   const { body: { id } } = await logCall();
@@ -309,6 +314,54 @@ describe('missed incoming call', () => {
     await answer();
     expect((await readNotes()).map(note => note.type)).toEqual(['call', 'call']);
   });
+
+  test('a second tab of the person who answered leaves no note', async () => {
+    await missCall();
+    await logCall({ direction: 'inbound', callee_number: undefined, caller_number: PHONE, duration_sec: 5 });
+    expect((await readNotes()).map(note => note.type)).toEqual(['call']);
+  });
+
+  test.each([
+    ['answered by a colleague a moment earlier', -3, 60, 0],
+    ['after a finished earlier call', -50, 10, 1],
+    ['answered later', 30, 10, 0],
+  ])('the counter on the list: %s', async (_, offsetSec, durationSec, expectedCount) => {
+    const missedAt = Date.now() - 3_600_000;
+    await missCall({ started_at: new Date(missedAt).toISOString() });
+    await logCall({ direction: 'inbound', callee_number: undefined, caller_number: PHONE, duration_sec: durationSec,
+      started_at: new Date(missedAt + offsetSec * 1000).toISOString() }, colleague);
+    const { body } = await request(app).get('/api/crm/leads').set(auth(rep)).expect(200);
+    const leads = body.data || body.leads || body.items || body;
+    expect(leads.find(lead => String(lead.id) === String(leadId)).missed_call_count).toBe(expectedCount);
+  });
+});
+
+test.each(['hold', 'archived'])('a company with status %s keeps it and is not analysed after a call', async status => {
+  await db.query(
+    `INSERT INTO call_analysis_companies (tenant_id, nip, analysis_status, imported_by) VALUES ($1, $2, $3, $4)`,
+    [tenantId, NIP, status, rep.id]);
+  axios.get.mockResolvedValue({ data: DONE });
+  await logCall();
+  await runQueue();
+  await passNoteWait();
+  const { rows: [company] } = await db.query('SELECT analysis_status, notes_text FROM call_analysis_companies WHERE nip = $1 AND tenant_id = $2', [NIP, tenantId]);
+  expect(company.analysis_status).toBe(status);
+  expect(company.notes_text).toContain('Szukam CRM');
+  expect(analyzeOne).not.toHaveBeenCalled();
+});
+
+test('an interrupted analysis is repeated, an old one only goes back to the list', async () => {
+  await db.query(
+    `INSERT INTO call_analysis_companies (tenant_id, nip, analysis_status, imported_by, updated_at) VALUES
+       ($1, '1111111111', 'analyzing', $2, now() - interval '20 minutes'),
+       ($1, '2222222222', 'analyzing', $2, now() - interval '3 days'),
+       ($1, '3333333333', 'analyzing', $2, now())`, [tenantId, rep.id]);
+  analyzeOne.mockResolvedValue({ status: 'done' });
+  await service.resumeInterruptedAnalyses();
+  await service.resumeInterruptedAnalyses();
+  expect(analyzeOne.mock.calls).toEqual([[tenantId, '1111111111']]);
+  const { rows } = await db.query('SELECT nip, analysis_status FROM call_analysis_companies WHERE tenant_id = $1 ORDER BY nip', [tenantId]);
+  expect(rows.map(row => row.analysis_status)).toEqual(['analyzing', 'pending', 'analyzing']);
 });
 
 test('the tab lists answered calls of the lead or the partner', async () => {

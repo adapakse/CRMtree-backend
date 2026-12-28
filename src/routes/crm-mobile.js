@@ -15,6 +15,7 @@ const { validate, injectAuditContext } = require('../middleware/errorHandler');
 const { crmAuth, loadCrmScope } = require('../middleware/crm-rbac');
 const salesMetrics = require('../services/crmSalesMetricsService');
 const leadStageSvc = require('../services/leadStageService');
+const { ANSWERED_AFTER_MISSED_SQL } = require('../utils/missedCallsSql');
 
 router.use(requireAuth, injectAuditContext, crmAuth, loadCrmScope);
 
@@ -129,7 +130,7 @@ router.get('/today',
                   AND NOT EXISTS (
                     SELECT 1 FROM pbx_call_log c2
                      WHERE c2.lead_id = c.lead_id AND c2.tenant_id = c.tenant_id
-                       AND c2.status = 'answered' AND c2.started_at > c.started_at
+                       AND ${ANSWERED_AFTER_MISSED_SQL}
                   ))::int AS missed_call_count
               FROM crm_leads l
              WHERE l.tenant_id = $1 AND l.assigned_to = ANY($2::uuid[])
